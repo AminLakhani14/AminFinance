@@ -263,7 +263,7 @@ export function toBudgetChange(row: BudgetChangeRow): BudgetChange {
     month: row.month,
     delta: Number(row.delta),
     currency: row.currency,
-    // Null is meaningful here — "the day is unknown" — so it survives as null.
+    // Null is meaningful here â€” "the day is unknown" â€” so it survives as null.
     timestamp: row.timestamp === null ? null : Number(row.timestamp),
     ...(row.note !== null && { note: row.note }),
   };

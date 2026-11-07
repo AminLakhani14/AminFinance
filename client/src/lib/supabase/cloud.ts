@@ -54,7 +54,7 @@ async function currentUserId(): Promise<string | null> {
 }
 
 /**
- * A table the app knows about but the project's database does not have yet —
+ * A table the app knows about but the project's database does not have yet â€”
  * the migration in `supabase/migrations` has not been run.
  *
  * Thrown as its own type so sync can skip just that table and carry on with
@@ -63,7 +63,7 @@ async function currentUserId(): Promise<string | null> {
  */
 export class MissingTableError extends Error {
   constructor(readonly table: string) {
-    super(`Table "${table}" does not exist yet — run the latest Supabase migration.`);
+    super(`Table "${table}" does not exist yet â€” run the latest Supabase migration.`);
     this.name = 'MissingTableError';
   }
 }

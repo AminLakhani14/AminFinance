@@ -18,8 +18,10 @@ import { usePortfolio } from '@/features/portfolio/usePortfolio';
 import {
   dividendHistoryByMonth,
   dividendIncome,
+  recentEntitlements,
   upcomingDividends,
   type DividendIncome,
+  type EntitledDividend,
   type DividendMonth,
   type UpcomingDividend,
 } from '@/lib/calc/dividends';
@@ -28,6 +30,12 @@ const MAX_TRACKED = 12;
 
 export interface DividendCalendarState {
   upcoming: UpcomingDividend[];
+  /** Earned on shares held into a recent ex-date, not yet paid. */
+  entitled: EntitledDividend[];
+  /** Per-symbol dividend data, for "last paid" lines. */
+  bySymbol: Map<string, DividendInfo>;
+  /** Symbols whose lookup failed this time — "unknown", not "none". */
+  failedSymbols: string[];
   income: DividendIncome[];
   byMonth: DividendMonth[];
   /** Sum of `projectedAnnual`, converted to the display currency. */
@@ -41,7 +49,7 @@ export interface DividendCalendarState {
 }
 
 export function useDividendCalendar(): DividendCalendarState {
-  const { holdings, convert, displayCurrency } = usePortfolio();
+  const { holdings, transactions, convert, displayCurrency } = usePortfolio();
 
   // Only equities pay dividends; crypto and metals never will, and querying
   // them would waste a request per symbol on a guaranteed 404-equivalent.
@@ -63,6 +71,7 @@ export function useDividendCalendar(): DividendCalendarState {
   );
 
   const isLoading = queries.some((q, i) => Boolean(padded[i]) && q.isLoading);
+  const failedKey = padded.filter((symbol, i) => symbol && queries[i]?.isError && !queries[i]?.data).join(',');
 
   const dividends = useMemo(() => {
     const map = new Map<string, DividendInfo>();
@@ -78,6 +87,7 @@ export function useDividendCalendar(): DividendCalendarState {
 
   return useMemo(() => {
     const upcoming = upcomingDividends(equities, dividends);
+    const entitled = recentEntitlements(transactions, dividends);
     const income = dividendIncome(equities, dividends);
     const byMonth = dividendHistoryByMonth(equities, dividends);
 
@@ -98,14 +108,17 @@ export function useDividendCalendar(): DividendCalendarState {
 
     return {
       upcoming,
+      entitled,
+      bySymbol: dividends,
+      failedSymbols: failedKey ? failedKey.split(',') : [],
       income,
       byMonth,
       projectedAnnualTotal,
       portfolioYieldOnCost:
         totalCost > 0 ? (projectedAnnualTotal / totalCost) * 100 : null,
       isLoading,
-      isEmpty: !isLoading && income.length === 0 && upcoming.length === 0,
+      isEmpty: !isLoading && income.length === 0 && upcoming.length === 0 && entitled.length === 0,
       currency: displayCurrency,
     };
-  }, [equities, dividends, convert, displayCurrency, isLoading]);
+  }, [equities, dividends, transactions, convert, displayCurrency, isLoading, failedKey]);
 }

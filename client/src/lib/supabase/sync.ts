@@ -51,7 +51,7 @@ interface SyncCounts {
   transactions: number;
   snapshots: number;
   budget: number;
-  /** Logged payments and recorded changes — the detail behind budget totals. */
+  /** Logged payments and recorded changes â€” the detail behind budget totals. */
   budgetDetails: number;
 }
 
@@ -70,8 +70,8 @@ async function signedInUserId(): Promise<string | null> {
 //
 // The rows behind each budget total: payments logged against a sheet row,
 // and dated changes to a typed amount. They follow the same rules as the
-// tables above — outbox first, last-write-wins by id, "known in cloud" to
-// tell a remote delete from a local add — through one shared path, because
+// tables above â€” outbox first, last-write-wins by id, "known in cloud" to
+// tell a remote delete from a local add â€” through one shared path, because
 // the two tables differ only in their row type.
 
 interface DetailTable<T extends { id: string }> {
@@ -112,8 +112,8 @@ const warnedMissing = new Set<string>();
 /**
  * Run a detail-table step, tolerating a database that predates the table.
  *
- * Until the migration is applied the step is skipped — its rows stay in the
- * outbox, queued — and every other table keeps syncing. Returns null when
+ * Until the migration is applied the step is skipped â€” its rows stay in the
+ * outbox, queued â€” and every other table keeps syncing. Returns null when
  * skipped.
  */
 async function ifTableExists<R>(step: () => Promise<R>): Promise<R | null> {

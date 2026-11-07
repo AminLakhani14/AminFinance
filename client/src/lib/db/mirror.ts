@@ -32,7 +32,7 @@ export const mirror = {
     markDirty('budget', ids);
   },
   /**
-   * The detail rows behind a budget total — logged payments and recorded
+   * The detail rows behind a budget total â€” logged payments and recorded
    * changes. Marked by id whether the row was added, edited or removed: the
    * flusher reads each one at flush time and pushes it, or deletes it
    * remotely when it no longer exists locally.

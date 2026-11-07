@@ -316,32 +316,73 @@ function isoDate(epochSeconds: number | null): string | null {
   return epochSeconds === null ? null : new Date(epochSeconds * 1000).toISOString().slice(0, 10);
 }
 
+const NO_DIVIDENDS: DividendSnapshot = { fiscalYearAmount: null, recent: null, upcoming: null };
+
 /**
- * The scanner's dividend fields: last fiscal year's total, the most recent
- * payout and the next announced one. Thinner than the Data Portal's payout
- * table was — no full history — but already per share in rupees, so there is
- * no percent-of-par conversion to get wrong.
+ * The scanner's dividend fields for many symbols in one request: last fiscal
+ * year's total, the most recent payout and the next announced one. Thinner
+ * than the Data Portal's payout table was — no full history — but already per
+ * share in rupees, so there is no percent-of-par conversion to get wrong.
+ *
+ * A symbol the scanner does not return maps to "none on record". A failed
+ * request throws: that is "unknown", not "none", and the caller must not cache
+ * it as an answer.
  */
-export async function getDividendSnapshot(symbol: string): Promise<DividendSnapshot> {
+export async function getDividendSnapshots(symbols: string[]): Promise<Map<string, DividendSnapshot>> {
+  const wanted = [...new Set(symbols.map((s) => s.trim().toUpperCase()).filter(Boolean))];
+  const result = new Map<string, DividendSnapshot>(wanted.map((s) => [s, NO_DIVIDENDS]));
+  if (wanted.length === 0) return result;
+
   const rows = await scan({
-    symbols: { tickers: [`PSX:${symbol.toUpperCase()}`] },
+    symbols: { tickers: wanted.map((s) => `PSX:${s}`) },
     columns: DIVIDEND_COLUMNS,
   });
-  const row = rows[0];
-  if (!row) return { fiscalYearAmount: null, recent: null, upcoming: null };
 
-  const event = (dateCol: (typeof DIVIDEND_COLUMNS)[number], amountCol: (typeof DIVIDEND_COLUMNS)[number]) => {
-    const exDate = isoDate(num(dividendCol(row, dateCol)));
-    const amount = num(dividendCol(row, amountCol));
-    return exDate && amount !== null && amount > 0 ? { exDate, amount } : null;
-  };
+  for (const row of rows) {
+    const symbol = row.s.replace(/^PSX:/, '').toUpperCase();
+    const event = (dateCol: (typeof DIVIDEND_COLUMNS)[number], amountCol: (typeof DIVIDEND_COLUMNS)[number]) => {
+      const exDate = isoDate(num(dividendCol(row, dateCol)));
+      const amount = num(dividendCol(row, amountCol));
+      return exDate && amount !== null && amount > 0 ? { exDate, amount } : null;
+    };
+    const fy = num(dividendCol(row, 'dps_common_stock_prim_issue_fy'));
+    result.set(symbol, {
+      fiscalYearAmount: fy !== null && fy > 0 ? fy : null,
+      recent: event('dividend_ex_date_recent', 'dividend_amount_recent'),
+      upcoming: event('dividend_ex_date_upcoming', 'dividend_amount_upcoming'),
+    });
+  }
+  return result;
+}
 
-  const fy = num(dividendCol(row, 'dps_common_stock_prim_issue_fy'));
-  return {
-    fiscalYearAmount: fy !== null && fy > 0 ? fy : null,
-    recent: event('dividend_ex_date_recent', 'dividend_amount_recent'),
-    upcoming: event('dividend_ex_date_upcoming', 'dividend_amount_upcoming'),
-  };
+/**
+ * How long a single-symbol request waits for others to share its scan.
+ *
+ * The dividends route is per symbol and a client asks for every held equity at
+ * once. One scan per symbol spent the TradingView budget a dozen times over on
+ * page load — enough to starve price quotes, and to fail the dividend lookups
+ * themselves. Coalescing the burst into one scan costs a few milliseconds.
+ */
+const DIVIDEND_BATCH_MS = 40;
+
+let dividendBatch: { symbols: Set<string>; result: Promise<Map<string, DividendSnapshot>> } | null = null;
+
+export async function getDividendSnapshot(symbol: string): Promise<DividendSnapshot> {
+  const wanted = symbol.trim().toUpperCase();
+  if (!dividendBatch) {
+    const symbols = new Set<string>();
+    const result = new Promise<Map<string, DividendSnapshot>>((resolve, reject) => {
+      setTimeout(() => {
+        // Closed before the scan starts: a request arriving now opens the next batch.
+        dividendBatch = null;
+        getDividendSnapshots([...symbols]).then(resolve, reject);
+      }, DIVIDEND_BATCH_MS);
+    });
+    dividendBatch = { symbols, result };
+  }
+  dividendBatch.symbols.add(wanted);
+  const snapshots = await dividendBatch.result;
+  return snapshots.get(wanted) ?? NO_DIVIDENDS;
 }
 
 const PROFILE_COLUMNS = [

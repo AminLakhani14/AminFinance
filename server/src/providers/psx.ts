@@ -287,18 +287,17 @@ export async function getDividends(rawSymbol: string): Promise<DividendInfo> {
  * Dividends from TradingView's snapshot: the last payout, the next announced
  * one, and the last fiscal year's total per share as the trailing figure.
  *
- * A history of one is thinner than the payout table was, but it is real, and
- * a fetch failure here still degrades to "none on record" — a dividend panel
- * must never fail the asset page around it.
+ * A history of one is thinner than the payout table was, but it is real.
+ *
+ * A failed fetch throws rather than answering "none on record". Every caller
+ * caches this for a day, so an empty answer during one rate-limited moment
+ * used to hide every dividend until the next day. Thrown, the cache serves
+ * its last good answer instead, and the route's callers already treat an
+ * error as "no data this time".
  */
 async function dividendsFromSnapshot(symbol: string): Promise<DividendInfo> {
   const empty: DividendInfo = { symbol, assetClass: 'stock', next: null, history: [], trailingAnnualAmount: null };
-  let snapshot: tradingview.DividendSnapshot;
-  try {
-    snapshot = await tradingview.getDividendSnapshot(symbol);
-  } catch {
-    return empty;
-  }
+  const snapshot = await tradingview.getDividendSnapshot(symbol);
 
   const event = (e: { exDate: string; amount: number }): DividendEvent => ({
     exDate: e.exDate,

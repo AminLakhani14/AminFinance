@@ -14,7 +14,7 @@
  * been converted to per-share currency by the provider, and never re-reads a
  * percentage.
  */
-import type { DividendInfo, Holding } from '@aminfinance/shared';
+import type { DividendInfo, Holding, Transaction } from '@aminfinance/shared';
 
 export interface UpcomingDividend {
   symbol: string;
@@ -189,4 +189,85 @@ export function dividendHistoryByMonth(
   return [...totals.entries()]
     .map(([month, amount]) => ({ month, amount }))
     .sort((a, b) => a.month.localeCompare(b.month));
+}
+
+/**
+ * A dividend already earned but not yet paid: the ex-date has passed and
+ * shares were held going into it.
+ */
+export interface EntitledDividend {
+  symbol: string;
+  exDate: string;
+  amountPerShare: number;
+  /** Shares held at the start of the ex-date — what the payout is on. */
+  quantity: number;
+  total: number;
+  currency: string;
+  /** Whole days since the ex-date, 0 on the day itself. */
+  daysSinceEx: number;
+}
+
+/**
+ * How long after its ex-date a payout is shown as "on its way". PSX issuers
+ * usually credit a cash dividend within a few weeks of book closure; past
+ * this it has almost certainly landed and belongs in history.
+ */
+export const PAYMENT_WINDOW_DAYS = 45;
+
+/** Units of `symbol` held before `before` (epoch ms), replayed from the ledger. */
+function quantityHeldBefore(transactions: Transaction[], symbol: string, before: number): number {
+  let quantity = 0;
+  for (const tx of transactions) {
+    if (tx.symbol !== symbol || tx.timestamp >= before) continue;
+    quantity += tx.type === 'buy' ? tx.quantity : -tx.quantity;
+  }
+  return Math.max(0, quantity);
+}
+
+/**
+ * Dividends whose ex-date passed recently, on shares owned going into it.
+ *
+ * The quantity comes from the ledger as of the ex-date, not today's holding:
+ * shares bought after the ex-date carry no right to the payout, and shares
+ * sold after it still do. Using the current position would get both wrong.
+ */
+export function recentEntitlements(
+  transactions: Transaction[],
+  dividends: Map<string, DividendInfo>,
+  now = Date.now(),
+): EntitledDividend[] {
+  const rows: EntitledDividend[] = [];
+
+  for (const [symbol, info] of dividends) {
+    const events = info.next ? [info.next, ...info.history] : info.history;
+    const seen = new Set<string>();
+    for (const event of events) {
+      if (seen.has(event.exDate)) continue;
+      seen.add(event.exDate);
+      if (!Number.isFinite(event.amount) || event.amount <= 0) continue;
+
+      const days = daysUntil(event.exDate, now);
+      if (days === null || days > 0 || days < -PAYMENT_WINDOW_DAYS) continue;
+
+      const [year, month, day] = event.exDate.split('-').map(Number);
+      if (!year || !month || !day) continue;
+      const exStart = new Date(year, month - 1, day).getTime();
+
+      const quantity = quantityHeldBefore(transactions, symbol, exStart);
+      if (quantity <= 0) continue;
+
+      rows.push({
+        symbol,
+        exDate: event.exDate,
+        amountPerShare: event.amount,
+        quantity,
+        total: event.amount * quantity,
+        currency: event.currency,
+        daysSinceEx: -days,
+      });
+    }
+  }
+
+  // Most recent first: the newest is the one still furthest from being paid.
+  return rows.sort((a, b) => a.daysSinceEx - b.daysSinceEx);
 }
