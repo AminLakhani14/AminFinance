@@ -1,7 +1,7 @@
 /**
  * The current session, as React state.
  *
- * Supabase keeps the session in localStorage and refreshes the token on a
+ * Supabase keeps the session in sessionStorage (see sessionStorage.ts) and refreshes the token on a
  * timer, so the source of truth lives in the SDK — this hook only mirrors it.
  * `onAuthStateChange` fires on sign-in, sign-out, and every silent refresh,
  * which is what keeps a token rotation from logging the UI out.

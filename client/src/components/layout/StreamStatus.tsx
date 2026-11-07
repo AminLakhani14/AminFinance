@@ -1,7 +1,7 @@
 /**
- * Live-stream indicator, sat beside the server status.
+ * Live-stream indicator in the header.
  *
- * Distinct from `ServerStatus` on purpose: the REST proxy can be perfectly
+ * Kept on purpose: the REST proxy can be perfectly
  * healthy while the Binance socket is down, and on a screen whose whole promise
  * is that the numbers move, "the prices have stopped updating" is exactly the
  * failure a user must be able to see. A frozen tape that looks live is worse

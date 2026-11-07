@@ -14,6 +14,7 @@ import { config, describeCapabilities } from './config.js';
 import { AppError, isAppError } from './lib/errors.js';
 import websocket from '@fastify/websocket';
 import { registerAuth } from './plugins/auth.js';
+import { startKeepAlive } from './lib/keepAlive.js';
 import { healthRoutes } from './routes/health.js';
 import { marketRoutes } from './routes/market.js';
 import { binanceRoutes } from './routes/binance.js';
@@ -152,6 +153,7 @@ async function main(): Promise<void> {
   }
 
   app.log.info(`\nProvider capabilities:\n${describeCapabilities()}\n`);
+  startKeepAlive(app.log);
 
   if (!config.authRequired) {
     app.log.warn('Running without AUTH_SECRET (loopback only).');

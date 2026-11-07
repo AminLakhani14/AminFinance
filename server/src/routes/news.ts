@@ -10,9 +10,10 @@
  * rather than a fabricated feed.
  */
 import type { FastifyInstance } from 'fastify';
-import type { NewsArticle, Sentiment } from '@aminfinance/shared';
+import type { NewsArticle, Sentiment, WorldNewsArticle, WorldNewsSource } from '@aminfinance/shared';
 import { CACHE_HEADERS } from '@aminfinance/shared';
 import * as psx from '../providers/psx.js';
+import * as world from '../providers/worldNews.js';
 import { cached, TTL } from '../lib/cache.js';
 import { AppError } from '../lib/errors.js';
 import { classify } from './market.js';
@@ -42,6 +43,48 @@ function parseDate(raw: string): number {
 }
 
 export async function newsRoutes(app: FastifyInstance): Promise<void> {
+  /**
+   * GET /api/news/world — headlines from BBC, CNN, Geo, ARY, Dawn and others.
+   * Each outlet is fetched and cached on its own, so one slow or broken feed
+   * costs only its own column, never the page.
+   */
+  app.get('/api/news/world', async (_request, reply) => {
+    const results = await Promise.allSettled(
+      world.SOURCES.map((source) =>
+        cached(`worldnews:${source.id}`, world.WORLD_NEWS_TTL, () => world.loadSource(source), {
+          revalidateWithinMs: 60 * 60_000,
+        }),
+      ),
+    );
+
+    const articles: WorldNewsArticle[] = [];
+    const sources: WorldNewsSource[] = [];
+    const seenHeadlines = new Set<string>();
+    let oldestAge = 0;
+
+    results.forEach((result, i) => {
+      const source = world.SOURCES[i]!;
+      if (result.status !== 'fulfilled') {
+        sources.push({ id: source.id, name: source.name, ok: false, count: 0 });
+        return;
+      }
+      oldestAge = Math.max(oldestAge, result.value.ageSeconds);
+      let count = 0;
+      for (const article of result.value.value) {
+        const key = article.headline.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+        if (seenHeadlines.has(key)) continue;
+        seenHeadlines.add(key);
+        articles.push(article);
+        count++;
+      }
+      sources.push({ id: source.id, name: source.name, ok: true, count });
+    });
+
+    articles.sort((a, b) => b.publishedAt - a.publishedAt);
+    reply.header(CACHE_HEADERS.age, String(oldestAge));
+    return { articles, sources, fetchedAt: Date.now() - oldestAge * 1000 };
+  });
+
   /** GET /api/news?symbols=FFC,HUBC */
   app.get<{ Querystring: { symbols?: string } }>('/api/news', async (request, reply) => {
     const raw = (request.query.symbols ?? '').trim();

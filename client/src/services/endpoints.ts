@@ -12,6 +12,8 @@ import type {
   DividendInfo,
   FxRates,
   NewsArticle,
+  WorldNewsArticle,
+  WorldNewsSource,
   Transaction,
   AssetInsight,
   PortfolioReview,
@@ -58,6 +60,13 @@ export interface NewsResponse {
   coverage: { stock: boolean; crypto: boolean; note: string };
 }
 
+export interface WorldNewsResponse {
+  articles: WorldNewsArticle[];
+  sources: WorldNewsSource[];
+  /** Epoch ms of the oldest outlet snapshot in this response. */
+  fetchedAt: number;
+}
+
 export interface SearchResponse {
   results: Array<{ symbol: string; assetClass: AssetClass }>;
 }
@@ -95,6 +104,11 @@ export const marketApi = api.injectEndpoints({
 
     getNews: builder.query<NewsResponse, string[]>({
       query: (symbols) => `/api/news?symbols=${encodeURIComponent(symbols.join(','))}`,
+      providesTags: ['News'],
+    }),
+
+    getWorldNews: builder.query<WorldNewsResponse, void>({
+      query: () => '/api/news/world',
       providesTags: ['News'],
     }),
 
@@ -181,6 +195,7 @@ export const {
   useGetDividendsQuery,
   useGetFxQuery,
   useGetNewsQuery,
+  useGetWorldNewsQuery,
   useLazySearchSymbolQuery,
   useLazyGetLogosQuery,
   useGetBinanceBalancesQuery,

@@ -71,6 +71,45 @@ create table if not exists public.budget (
 create index if not exists budget_user_month_kind_idx
   on public.budget (user_id, month, kind);
 
+-- ------------------------------------------------------- budget detail rows
+--
+-- The `budget` table holds one total per sheet row per month. These two hold
+-- the detail behind that total: the dated payments logged against a row, and
+-- the dated changes to a typed amount. Without them in the cloud, a month
+-- opened on a second device shows every total but none of what made it up.
+
+create table if not exists public.budget_logs (
+  id         text primary key,
+  user_id    uuid not null references auth.users (id) on delete cascade,
+  item_id    text not null,
+  month      text not null check (month ~ '^\d{4}-\d{2}$'),
+  amount     numeric not null check (amount >= 0),
+  currency   text not null,
+  timestamp  bigint not null,
+  note       text,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists budget_logs_user_month_idx
+  on public.budget_logs (user_id, month);
+
+create table if not exists public.budget_changes (
+  id         text primary key,
+  user_id    uuid not null references auth.users (id) on delete cascade,
+  item_id    text not null,
+  month      text not null check (month ~ '^\d{4}-\d{2}$'),
+  -- Signed: a correction downwards is a negative change.
+  delta      numeric not null,
+  currency   text not null,
+  -- Null when the day is unknown (typed into a past month, copied forward).
+  timestamp  bigint,
+  note       text,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists budget_changes_user_month_idx
+  on public.budget_changes (user_id, month);
+
 -- ------------------------------------------------------- row-level security
 --
 -- Without these policies the anon key would read every user's rows. RLS is
@@ -78,7 +117,9 @@ create index if not exists budget_user_month_kind_idx
 
 alter table public.transactions enable row level security;
 alter table public.snapshots    enable row level security;
-alter table public.budget       enable row level security;
+alter table public.budget         enable row level security;
+alter table public.budget_logs    enable row level security;
+alter table public.budget_changes enable row level security;
 
 create policy "own transactions" on public.transactions
   for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
@@ -87,4 +128,10 @@ create policy "own snapshots" on public.snapshots
   for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
 
 create policy "own budget" on public.budget
+  for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
+
+create policy "own budget logs" on public.budget_logs
+  for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
+
+create policy "own budget changes" on public.budget_changes
   for all using (auth.uid() = user_id) with check (auth.uid() = user_id);

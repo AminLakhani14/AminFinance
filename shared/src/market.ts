@@ -131,6 +131,32 @@ export interface NewsArticle {
   relevance: number | null;
 }
 
+export type WorldNewsCategory = 'world' | 'pakistan' | 'business' | 'sports';
+
+/** A general-news headline from a public outlet's RSS feed. */
+export interface WorldNewsArticle {
+  id: string;
+  headline: string;
+  summary: string | null;
+  url: string;
+  /** Source id, e.g. "bbc". */
+  sourceId: string;
+  /** Display name, e.g. "BBC News". */
+  source: string;
+  imageUrl: string | null;
+  /** Epoch ms. */
+  publishedAt: number;
+  category: WorldNewsCategory;
+}
+
+export interface WorldNewsSource {
+  id: string;
+  name: string;
+  /** Whether the latest fetch succeeded (a stale cached copy still counts). */
+  ok: boolean;
+  count: number;
+}
+
 /** Exchange rates, all expressed as "1 base = N units of key". */
 export interface FxRates {
   base: string;

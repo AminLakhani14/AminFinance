@@ -14,6 +14,8 @@ import type {
   Transaction,
   PortfolioSnapshot,
   BudgetEntry,
+  BudgetLog,
+  BudgetChange,
   AssetClass,
 } from '@aminfinance/shared';
 
@@ -59,6 +61,28 @@ export type BudgetRow = {
   note: string | null;
 }
 
+export type BudgetLogRow = {
+  id: string;
+  user_id: string;
+  item_id: string;
+  month: string;
+  amount: number;
+  currency: string;
+  timestamp: number;
+  note: string | null;
+}
+
+export type BudgetChangeRow = {
+  id: string;
+  user_id: string;
+  item_id: string;
+  month: string;
+  delta: number;
+  currency: string;
+  timestamp: number | null;
+  note: string | null;
+}
+
 /**
  * Shaped the way `supabase-js` expects its generated types.
  *
@@ -86,6 +110,18 @@ export type Database = {
         Row: BudgetRow;
         Insert: BudgetRow;
         Update: Partial<BudgetRow>;
+        Relationships: [];
+      };
+      budget_logs: {
+        Row: BudgetLogRow;
+        Insert: BudgetLogRow;
+        Update: Partial<BudgetLogRow>;
+        Relationships: [];
+      };
+      budget_changes: {
+        Row: BudgetChangeRow;
+        Insert: BudgetChangeRow;
+        Update: Partial<BudgetChangeRow>;
         Relationships: [];
       };
     };
@@ -192,5 +228,56 @@ export function fromBudgetEntry(entry: BudgetEntry, userId: string): BudgetRow {
     item_id: entry.itemId ?? null,
     label: entry.label ?? null,
     note: entry.note ?? null,
+  };
+}
+
+export function toBudgetLog(row: BudgetLogRow): BudgetLog {
+  return {
+    id: row.id,
+    itemId: row.item_id,
+    month: row.month,
+    amount: Number(row.amount),
+    currency: row.currency,
+    timestamp: Number(row.timestamp),
+    ...(row.note !== null && { note: row.note }),
+  };
+}
+
+export function fromBudgetLog(log: BudgetLog, userId: string): BudgetLogRow {
+  return {
+    id: log.id,
+    user_id: userId,
+    item_id: log.itemId,
+    month: log.month,
+    amount: log.amount,
+    currency: log.currency,
+    timestamp: log.timestamp,
+    note: log.note ?? null,
+  };
+}
+
+export function toBudgetChange(row: BudgetChangeRow): BudgetChange {
+  return {
+    id: row.id,
+    itemId: row.item_id,
+    month: row.month,
+    delta: Number(row.delta),
+    currency: row.currency,
+    // Null is meaningful here — "the day is unknown" — so it survives as null.
+    timestamp: row.timestamp === null ? null : Number(row.timestamp),
+    ...(row.note !== null && { note: row.note }),
+  };
+}
+
+export function fromBudgetChange(change: BudgetChange, userId: string): BudgetChangeRow {
+  return {
+    id: change.id,
+    user_id: userId,
+    item_id: change.itemId,
+    month: change.month,
+    delta: change.delta,
+    currency: change.currency,
+    timestamp: change.timestamp,
+    note: change.note ?? null,
   };
 }

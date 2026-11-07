@@ -202,7 +202,7 @@ function GoalDialog({
   // of the viewport, which is exactly what it did.
   return createPortal(
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-0 sm:items-center sm:p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
       role="dialog"
       aria-modal="true"
       aria-label={goal ? 'Edit goal' : 'Add goal'}
@@ -212,9 +212,9 @@ function GoalDialog({
     >
       <div
         ref={surfaceRef}
-        className="flex max-h-[90vh] w-full max-w-sm flex-col rounded-t-card border border-border bg-surface shadow-2xl sm:rounded-card"
+        className="modal-sheet flex w-full max-w-sm flex-col rounded-card border border-border bg-surface shadow-2xl"
       >
-        <div className="border-b border-border px-5 py-4">
+        <div className="shrink-0 border-b border-border px-5 py-4">
           <h2 className="text-sm font-semibold text-text">
             {goal ? 'Edit goal' : 'Add goal'}
           </h2>
@@ -266,7 +266,7 @@ function GoalDialog({
             </span>
           </label>
         </div>
-        <div className="flex justify-end gap-2 border-t border-border px-5 py-3">
+        <div className="modal-footer">
           <Button variant="ghost" size="sm" onClick={onClose}>
             Cancel
           </Button>

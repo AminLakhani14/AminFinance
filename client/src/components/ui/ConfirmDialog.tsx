@@ -11,9 +11,10 @@
  * backdrop click and Escape both dismiss, focus is trapped while open, and the
  * surface stops click propagation so an inner click never dismisses.
  */
-import { useEffect, useRef } from 'react';
-import { TriangleAlert } from 'lucide-react';
-import { Button } from './Button';
+import { useEffect, useRef } from "react";
+import { TriangleAlert } from "lucide-react";
+import { Button } from "./Button";
+import { ModalPortal } from "./ModalPortal";
 
 export interface ConfirmDialogProps {
   open: boolean;
@@ -35,8 +36,8 @@ export function ConfirmDialog({
   title,
   message,
   detail,
-  confirmLabel = 'Confirm',
-  cancelLabel = 'Cancel',
+  confirmLabel = "Confirm",
+  cancelLabel = "Cancel",
   destructive = false,
   onConfirm,
   onCancel,
@@ -51,12 +52,12 @@ export function ConfirmDialog({
     if (!open) return;
 
     function onKeyDown(event: KeyboardEvent) {
-      if (event.key === 'Escape') {
+      if (event.key === "Escape") {
         event.preventDefault();
         onCancel();
         return;
       }
-      if (event.key !== 'Tab') return;
+      if (event.key !== "Tab") return;
 
       const focusable = surfaceRef.current?.querySelectorAll<HTMLElement>(
         'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])',
@@ -76,8 +77,8 @@ export function ConfirmDialog({
       }
     }
 
-    document.addEventListener('keydown', onKeyDown);
-    return () => document.removeEventListener('keydown', onKeyDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
   }, [open, onCancel]);
 
   // Focus the confirm button on open so the dialog is immediately keyboard
@@ -89,51 +90,61 @@ export function ConfirmDialog({
   if (!open) return null;
 
   return (
-    <div
-      className="fixed inset-0 z-[60] flex items-end justify-center bg-black/50 p-0 sm:items-center sm:p-4"
-      onClick={onCancel}
-      role="presentation"
-    >
+    <ModalPortal>
       <div
-        ref={surfaceRef}
-        role="alertdialog"
-        aria-modal="true"
-        aria-labelledby="confirm-title"
-        aria-describedby="confirm-message"
-        className="w-full max-w-md rounded-t-2xl border border-border bg-surface p-5 shadow-xl sm:rounded-card"
-        onClick={(e) => e.stopPropagation()}
+        className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-4"
+        onClick={onCancel}
+        role="presentation"
       >
-        <div className="flex items-start gap-3">
-          {destructive ? (
-            <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-full bg-negative/10">
-              <TriangleAlert className="size-4 text-negative" />
-            </span>
-          ) : null}
-          <div className="min-w-0">
-            <h2 id="confirm-title" className="text-base font-semibold text-text">
-              {title}
-            </h2>
-            <p id="confirm-message" className="mt-1.5 text-sm text-text-muted">
-              {message}
-            </p>
-            {detail ? <p className="mt-2 text-xs text-text-subtle">{detail}</p> : null}
+        <div
+          ref={surfaceRef}
+          role="alertdialog"
+          aria-modal="true"
+          aria-labelledby="confirm-title"
+          aria-describedby="confirm-message"
+          className="modal-sheet w-full max-w-md overflow-y-auto rounded-card border border-border bg-surface p-5 shadow-xl"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div className="flex items-start gap-3">
+            {destructive ? (
+              <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-full bg-negative/10">
+                <TriangleAlert className="size-4 text-negative" />
+              </span>
+            ) : null}
+            <div className="min-w-0">
+              <h2
+                id="confirm-title"
+                className="text-base font-semibold text-text"
+              >
+                {title}
+              </h2>
+              <p
+                id="confirm-message"
+                className="mt-1.5 text-sm text-text-muted"
+              >
+                {message}
+              </p>
+              {detail ? (
+                <p className="mt-2 text-xs text-text-subtle">{detail}</p>
+              ) : null}
+            </div>
+          </div>
+
+          <div className="mt-5 flex justify-end gap-2">
+            <Button variant="secondary" size="sm" onClick={onCancel}>
+              {cancelLabel}
+            </Button>
+            <Button
+              ref={confirmRef}
+              variant={destructive ? "danger" : "primary"}
+              size="sm"
+              onClick={onConfirm}
+            >
+              {confirmLabel}
+            </Button>
           </div>
         </div>
-
-        <div className="mt-5 flex justify-end gap-2">
-          <Button variant="secondary" size="sm" onClick={onCancel}>
-            {cancelLabel}
-          </Button>
-          <Button
-            ref={confirmRef}
-            variant={destructive ? 'danger' : 'primary'}
-            size="sm"
-            onClick={onConfirm}
-          >
-            {confirmLabel}
-          </Button>
-        </div>
       </div>
-    </div>
+    </ModalPortal>
   );
 }

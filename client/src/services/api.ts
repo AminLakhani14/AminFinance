@@ -33,6 +33,10 @@ export interface CacheMeta {
 
 const rawBaseQuery = fetchBaseQuery({
   baseUrl,
+  // A request that never answers would otherwise hang forever, and with it
+  // the "Connecting" indicator and any polling waiting on it. Long enough to
+  // ride out a server cold start, short enough to retry a dead connection.
+  timeout: 60_000,
   prepareHeaders: (headers) => {
     // Gate on our own proxy, not an upstream credential. Absent in the default
     // loopback setup, where the server runs without a secret.
@@ -71,8 +75,8 @@ const baseQuery: BaseQueryFn<
   if (result.error) {
     const { status, data } = result.error;
 
-    // Network failure or a non-JSON body — the server is likely down.
-    if (status === 'FETCH_ERROR' || status === 'PARSING_ERROR') {
+    // Network failure, timeout, or a non-JSON body — the server is likely down.
+    if (status === 'FETCH_ERROR' || status === 'PARSING_ERROR' || status === 'TIMEOUT_ERROR') {
       const fallback: ApiError = {
         error: {
           code: 'internal',

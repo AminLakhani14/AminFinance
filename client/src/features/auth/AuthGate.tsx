@@ -1,19 +1,20 @@
 /**
  * Decides whether the app or the sign-in form renders.
  *
- * Also owns the first sync: signing in has to pull the cloud book into Dexie
- * *before* the views read it, or the user lands on an empty dashboard on a
- * new device and watches rows appear underneath them.
+ * Also starts background sync for the signed-in user. Only a device with no
+ * local data waits for the first pull — otherwise the user would land on an
+ * empty dashboard and watch rows appear underneath them. Everywhere else the
+ * app opens straight away on its local copy and syncs behind it.
  *
  * When Supabase is unconfigured the gate is transparent. A clone with no
  * `.env` still runs, on local storage, exactly as it did before — which keeps
  * the cloud optional rather than required.
  */
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { useAuth } from '@/lib/supabase/useAuth';
 import { isSupabaseConfigured } from '@/lib/supabase/client';
-import { syncAll } from '@/lib/supabase/sync';
-import { clearMirrorFailures } from '@/lib/db/mirror';
+import { syncAll, startAutoSync } from '@/lib/supabase/sync';
+import { db } from '@/lib/db';
 import { SignInPanel } from './SignInPanel';
 
 function FullScreenMessage({ children }: { children: ReactNode }) {
@@ -30,24 +31,35 @@ export function AuthGate({ children }: { children: ReactNode }) {
   const { user, isLoading } = useAuth();
   const [syncing, setSyncing] = useState(false);
 
-  // Keyed by user id so a sign-out and sign-in as someone else syncs again,
-  // while a token refresh — which re-runs this effect — does not.
-  const syncedFor = useRef<string | null>(null);
+  // Keyed by user id, not the user object, so a token refresh (a new object
+  // for the same person) does not restart sync — but switching accounts does.
+  const userId = user?.id ?? null;
 
   useEffect(() => {
-    if (!user || syncedFor.current === user.id) return;
-    syncedFor.current = user.id;
-    setSyncing(true);
+    if (!userId) return;
+    let stop: (() => void) | undefined;
+    let cancelled = false;
 
-    void syncAll()
-      .then(clearMirrorFailures)
-      .catch((error: unknown) => {
-        // A failed sync is not a failed sign-in. The local book is intact and
-        // usable; Settings offers a retry.
-        console.warn('[sync] initial sync failed', error);
-      })
-      .finally(() => setSyncing(false));
-  }, [user]);
+    void (async () => {
+      const hasLocalData = (await db.transactions.count()) + (await db.budget.count()) > 0;
+      let pulled = false;
+      if (!hasLocalData) {
+        setSyncing(true);
+        // A failed sync is not a failed sign-in: auto-sync below retries it.
+        pulled = await syncAll().then(
+          () => true,
+          (error: unknown) => (console.warn('[sync] first sync failed', error), false),
+        );
+        if (!cancelled) setSyncing(false);
+      }
+      if (!cancelled) stop = startAutoSync({ initialPull: !pulled });
+    })();
+
+    return () => {
+      cancelled = true;
+      stop?.();
+    };
+  }, [userId]);
 
   if (!isSupabaseConfigured) return <>{children}</>;
   if (isLoading) return <FullScreenMessage>Loading…</FullScreenMessage>;

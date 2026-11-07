@@ -10,6 +10,7 @@
  */
 import { createClient } from '@supabase/supabase-js';
 import type { Database } from './types';
+import { createAppSessionStorage } from './sessionStorage';
 
 const url = import.meta.env.VITE_SUPABASE_URL;
 const key = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY;
@@ -26,8 +27,10 @@ export const supabase = isSupabaseConfigured
   ? createClient<Database>(url, key, {
       auth: {
         // Survive a refresh: without this the session lives in memory and
-        // every reload bounces the user back to the sign-in screen.
+        // every reload bounces the user back to the sign-in screen. The
+        // storage keeps it only until the app is closed — see sessionStorage.ts.
         persistSession: true,
+        storage: createAppSessionStorage(),
         autoRefreshToken: true,
         detectSessionInUrl: true,
       },

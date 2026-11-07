@@ -178,7 +178,7 @@ function PeriodBadge({ period }: { period: EconomyIndicator['period'] }) {
  * dollar-level precision the series does not have, so USD figures go compact.
  * A rate needs its decimals.
  */
-function formatIndicator(value: number, unit: EconomyIndicator['unit']): string {
+export function formatIndicator(value: number, unit: EconomyIndicator['unit']): string {
   switch (unit) {
     case 'USD':
       return `$${compactNumber(value)}`;

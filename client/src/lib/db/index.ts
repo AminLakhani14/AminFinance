@@ -320,12 +320,14 @@ async function recordChange(params: {
       const merged = sameDay.delta + delta;
       if (Math.abs(merged) < 1e-9) await db.budgetChanges.delete(sameDay.id);
       else await db.budgetChanges.update(sameDay.id, { delta: merged, timestamp });
+      mirror.touchBudgetChanges([sameDay.id]);
       return;
     }
   }
 
+  const id = crypto.randomUUID();
   await db.budgetChanges.add({
-    id: crypto.randomUUID(),
+    id,
     itemId,
     month,
     delta,
@@ -333,11 +335,14 @@ async function recordChange(params: {
     timestamp,
     ...(note ? { note } : {}),
   });
+  mirror.touchBudgetChanges([id]);
 }
 
 /** Forget one row's recorded changes — when the row is deleted, or its logs take over. */
 async function clearChanges(month: string, itemId: string): Promise<void> {
-  await db.budgetChanges.where('[month+itemId]').equals([month, itemId]).delete();
+  const ids = await db.budgetChanges.where('[month+itemId]').equals([month, itemId]).primaryKeys();
+  await db.budgetChanges.bulkDelete(ids);
+  mirror.touchBudgetChanges(ids);
 }
 
 /** Every entry for one `YYYY-MM`, newest first. */
@@ -375,8 +380,9 @@ export async function addBudgetEntry(
       // would recompute the total and silently drop it.
       const logged = await db.budgetLogs.where('[month+itemId]').equals([month, itemId]).count();
       if (logged > 0) {
+        const logId = crypto.randomUUID();
         await db.budgetLogs.add({
-          id: crypto.randomUUID(),
+          id: logId,
           itemId,
           month,
           amount: entry.amount,
@@ -384,6 +390,7 @@ export async function addBudgetEntry(
           timestamp: entry.timestamp,
           ...(entry.note?.trim() ? { note: entry.note.trim() } : {}),
         });
+        mirror.touchBudgetLogs([logId]);
         await syncItemTotalFromLogs({
           month,
           itemId,
@@ -454,10 +461,12 @@ export async function deleteBudgetEntry(id: string): Promise<void> {
     // deleted row reappear with its old total. Its recorded changes go too:
     // they describe an amount that no longer exists.
     if (entry?.itemId) {
-      await db.budgetLogs
+      const logIds = await db.budgetLogs
         .where('[month+itemId]')
         .equals([entry.month, entry.itemId])
-        .delete();
+        .primaryKeys();
+      await db.budgetLogs.bulkDelete(logIds);
+      mirror.touchBudgetLogs(logIds);
       await clearChanges(entry.month, entry.itemId);
     }
   });
@@ -585,16 +594,20 @@ export async function dateUndatedAmount(params: {
     const dated = changes.filter((c) => c.timestamp !== null);
     const undated = entry.amount - dated.reduce((sum, c) => sum + c.delta, 0);
 
-    await db.budgetChanges.bulkDelete(changes.filter((c) => c.timestamp === null).map((c) => c.id));
+    const undatedIds = changes.filter((c) => c.timestamp === null).map((c) => c.id);
+    await db.budgetChanges.bulkDelete(undatedIds);
+    mirror.touchBudgetChanges(undatedIds);
     if (Math.abs(undated) < 1e-9) return;
+    const id = crypto.randomUUID();
     await db.budgetChanges.add({
-      id: crypto.randomUUID(),
+      id,
       itemId,
       month,
       delta: undated,
       currency: entry.currency,
       timestamp,
     });
+    mirror.touchBudgetChanges([id]);
   });
 }
 
@@ -748,24 +761,25 @@ export async function addBudgetLog(params: {
           Math.abs(recorded - entry.amount) < 0.005;
 
         if (convertible) {
-          await db.budgetLogs.bulkAdd(
-            changes.map((c) => ({
-              id: crypto.randomUUID(),
+          const converted = changes.map((c) => ({
+            id: crypto.randomUUID(),
               itemId,
               month,
               amount: c.delta,
               currency: c.currency,
-              timestamp: c.timestamp as number,
-              ...(c.note ? { note: c.note } : {}),
-            })),
-          );
+            timestamp: c.timestamp as number,
+            ...(c.note ? { note: c.note } : {}),
+          }));
+          await db.budgetLogs.bulkAdd(converted);
+          mirror.touchBudgetLogs(converted.map((l) => l.id));
         } else {
           const lastEdit = changes.reduce<number | null>(
             (latest, c) => (c.timestamp !== null && (latest === null || c.timestamp > latest) ? c.timestamp : latest),
             null,
           );
+          const carriedId = crypto.randomUUID();
           await db.budgetLogs.add({
-            id: crypto.randomUUID(),
+            id: carriedId,
             itemId,
             month,
             amount: entry.amount,
@@ -773,6 +787,7 @@ export async function addBudgetLog(params: {
             timestamp: lastEdit ?? entry.timestamp,
             note: entry.note ?? 'Carried from the typed amount',
           });
+          mirror.touchBudgetLogs([carriedId]);
         }
       }
     }
@@ -781,8 +796,9 @@ export async function addBudgetLog(params: {
     // only describe the same money twice.
     await clearChanges(month, itemId);
 
+    const logId = crypto.randomUUID();
     await db.budgetLogs.add({
-      id: crypto.randomUUID(),
+      id: logId,
       itemId,
       month,
       amount,
@@ -792,6 +808,7 @@ export async function addBudgetLog(params: {
       timestamp,
       ...(note?.trim() ? { note: note.trim() } : {}),
     });
+    mirror.touchBudgetLogs([logId]);
 
     await syncItemTotalFromLogs({ month, itemId, kind, category, currency });
   });
@@ -845,6 +862,7 @@ export async function updateBudgetLog(
     };
 
     await db.budgetLogs.put(next);
+    mirror.touchBudgetLogs([id]);
 
     await syncItemTotalFromLogs({
       month: log.month,
@@ -868,6 +886,7 @@ export async function deleteBudgetLog(
     if (!log) return;
 
     await db.budgetLogs.delete(id);
+    mirror.touchBudgetLogs([id]);
 
     await syncItemTotalFromLogs({
       month: log.month,

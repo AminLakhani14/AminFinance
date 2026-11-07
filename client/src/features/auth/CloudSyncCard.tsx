@@ -1,17 +1,16 @@
 /**
  * Sync state, and the two controls that act on it.
  *
- * Exists because the mirror is silent by design: a failed background push
- * only warns to the console, so without a surface here a user whose backup
- * stopped working would have no way to find out.
+ * Sync is automatic, so this card mostly reports: when the last sync ran and
+ * whether any edits are still waiting to upload. "Sync now" stays as a
+ * fallback for the impatient, not as something the user has to remember.
  */
 import { useState } from 'react';
 import { Card, CardBody, CardHeader } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { useAuth, signOut } from '@/lib/supabase/useAuth';
 import { isSupabaseConfigured } from '@/lib/supabase/client';
-import { syncAll } from '@/lib/supabase/sync';
-import { mirrorStatus, clearMirrorFailures } from '@/lib/db/mirror';
+import { syncAll, useSyncStatus } from '@/lib/supabase/sync';
 
 export function CloudSyncCard() {
   const { user } = useAuth();
@@ -19,9 +18,7 @@ export function CloudSyncCard() {
   const [message, setMessage] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
 
-  // Read at render rather than subscribed to: the count only changes on a
-  // background failure, and a re-render here is not worth a subscription.
-  const status = mirrorStatus();
+  const status = useSyncStatus();
 
   if (!isSupabaseConfigured) {
     return (
@@ -44,11 +41,16 @@ export function CloudSyncCard() {
     setFailed(false);
     try {
       const result = await syncAll();
-      clearMirrorFailures();
       const pulled =
-        result.pulled.transactions + result.pulled.budget + result.pulled.snapshots;
+        result.pulled.transactions +
+        result.pulled.budget +
+        result.pulled.budgetDetails +
+        result.pulled.snapshots;
       const pushed =
-        result.pushed.transactions + result.pushed.budget + result.pushed.snapshots;
+        result.pushed.transactions +
+        result.pushed.budget +
+        result.pushed.budgetDetails +
+        result.pushed.snapshots;
       setMessage(`Synced. ${pulled} row(s) pulled, ${pushed} pushed.`);
     } catch (error) {
       setFailed(true);
@@ -67,10 +69,20 @@ export function CloudSyncCard() {
             Signed in as <span className="text-text">{user?.email}</span>
           </p>
 
-          {status.pendingFailures > 0 && (
-            <p className="text-sm text-negative" role="alert">
-              {status.pendingFailures} change(s) did not reach the cloud. They are safe on
-              this device — sync to send them.
+          <p className="text-sm text-text-muted" role="status">
+            {status.syncing
+              ? 'Syncing…'
+              : status.lastSyncedAt
+                ? `Syncs automatically · last synced ${new Date(status.lastSyncedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
+                : 'Syncs automatically'}
+          </p>
+
+          {status.pending > 0 && (
+            <p className={status.lastError ? 'text-sm text-negative' : 'text-sm text-text-muted'}>
+              {status.pending} change(s) waiting to upload.{' '}
+              {status.lastError
+                ? `They are safe on this device and will retry automatically (${status.lastError}).`
+                : 'They will upload in a moment.'}
             </p>
           )}
 

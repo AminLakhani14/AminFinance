@@ -316,11 +316,410 @@
   }
 }
 
+/* ---------------------------------------------------------------------------
+   Modals
+
+   `.modal-sheet` caps a dialog at the *visible* viewport. On mobile `vh`
+   includes the area behind the browser's address bar, so a sheet sized in
+   `vh` pushes its footer off-screen; `dvh` tracks what is actually visible.
+   The `vh` line is the fallback for browsers without `dvh`.
+
+   `.modal-footer` is the pinned action row.
+   --------------------------------------------------------------------------- */
+
+@layer utilities {
+  /* Centred on every screen size, phones included: a dialog pinned to the
+     bottom edge read as part of the page footer rather than as a dialog. */
+  .modal-sheet {
+    max-height: calc(100vh - 2rem);
+    max-height: calc(100dvh - 2rem);
+    overscroll-behavior: contain;
+    /* `--surface` is translucent by design (cards sit on the cosmic
+       backdrop). A modal over busy page content needs to read as solid, so
+       frost whatever is behind it. */
+    backdrop-filter: blur(32px) saturate(1.3);
+    -webkit-backdrop-filter: blur(32px) saturate(1.3);
+    box-shadow: 0 24px 60px -16px rgb(0 0 0 / 0.7);
+  }
+
+  .modal-footer {
+    display: flex;
+    flex-shrink: 0;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 0.5rem;
+    border-top: 1px solid var(--border);
+    padding: 0.75rem 1.25rem;
+  }
+}
+
+/* ---------------------------------------------------------------------------
+   Sign-in screen
+
+   The card's border is a conic gradient rotated through a registered custom
+   property — animating `--auth-angle` rather than `transform` keeps the card
+   itself still, so only the light travels around the edge.
+   --------------------------------------------------------------------------- */
+
+@property --auth-angle {
+  syntax: '<angle>';
+  initial-value: 0deg;
+  inherits: false;
+}
+
+@layer utilities {
+  .auth-card {
+    position: relative;
+    isolation: isolate;
+    border-radius: 1.75rem;
+    background:
+      radial-gradient(
+        420px circle at var(--mx, 50%) var(--my, 0%),
+        color-mix(in oklab, var(--accent) 12%, transparent),
+        transparent 60%
+      ),
+      linear-gradient(160deg, color-mix(in oklab, var(--surface) 92%, transparent), var(--surface-sunken));
+    backdrop-filter: blur(28px) saturate(1.3);
+    box-shadow:
+      inset 0 1px 0 rgb(255 255 255 / 0.08),
+      0 30px 90px -30px rgb(0 0 0 / 0.85),
+      0 0 120px -40px color-mix(in oklab, var(--accent) 70%, transparent);
+  }
+
+  /* Rotating edge light. */
+  .auth-card::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    padding: 1px;
+    border-radius: inherit;
+    background: conic-gradient(
+      from var(--auth-angle),
+      color-mix(in oklab, var(--border) 100%, transparent) 0deg,
+      color-mix(in oklab, var(--border) 100%, transparent) 200deg,
+      #38bdf8 260deg,
+      #8b5cf6 300deg,
+      #3ddc9a 330deg,
+      color-mix(in oklab, var(--border) 100%, transparent) 360deg
+    );
+    -webkit-mask:
+      linear-gradient(#000 0 0) content-box,
+      linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor;
+    mask-composite: exclude;
+    animation: auth-spin 7s linear infinite;
+    pointer-events: none;
+  }
+
+  /* Soft halo that follows the same rotation. A sibling behind the card
+     rather than a pseudo-element, so it glows through the frosted glass
+     instead of painting over it. */
+  .auth-card-halo {
+    position: absolute;
+    inset: -2px;
+    border-radius: 1.75rem;
+    background: conic-gradient(
+      from var(--auth-angle),
+      transparent 0deg 240deg,
+      rgb(56 189 248 / 0.45) 280deg,
+      rgb(139 92 246 / 0.45) 310deg,
+      transparent 360deg
+    );
+    filter: blur(22px);
+    opacity: 0.55;
+    animation: auth-spin 7s linear infinite;
+    pointer-events: none;
+  }
+
+  .auth-field {
+    position: relative;
+    display: block;
+  }
+
+  .auth-field__icon {
+    position: absolute;
+    left: 0.9rem;
+    top: 50%;
+    transform: translateY(-50%);
+    color: var(--text-subtle);
+    pointer-events: none;
+    transition: color 200ms;
+  }
+
+  .auth-field:focus-within .auth-field__icon {
+    color: var(--accent);
+  }
+
+  .auth-input {
+    height: 2.875rem;
+    width: 100%;
+    border-radius: 0.875rem;
+    border: 1px solid var(--border);
+    background: color-mix(in oklab, var(--surface-raised) 70%, transparent);
+    padding-left: 2.6rem;
+    padding-right: 0.9rem;
+    font-size: 0.875rem;
+    color: var(--text);
+    outline: none;
+    transition:
+      border-color 200ms,
+      box-shadow 200ms,
+      background-color 200ms;
+  }
+
+  .auth-input::placeholder {
+    color: var(--text-subtle);
+    opacity: 0.7;
+  }
+
+  .auth-input:hover {
+    border-color: var(--border-strong);
+  }
+
+  .auth-input:focus {
+    border-color: var(--accent);
+    background: color-mix(in oklab, var(--surface-raised) 90%, transparent);
+    box-shadow:
+      0 0 0 4px var(--ring),
+      0 0 28px -6px color-mix(in oklab, var(--accent) 60%, transparent);
+  }
+
+  /* Browser autofill paints its own pale background; keep the dark field. */
+  .auth-input:-webkit-autofill {
+    -webkit-text-fill-color: var(--text);
+    -webkit-box-shadow: 0 0 0 1000px var(--surface-raised) inset;
+    caret-color: var(--text);
+  }
+
+  .auth-button {
+    position: relative;
+    display: inline-flex;
+    height: 3rem;
+    width: 100%;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+    border-radius: 0.875rem;
+    border: 1px solid rgb(255 255 255 / 0.18);
+    background: linear-gradient(110deg, #38bdf8, #6366f1 50%, #a855f7);
+    background-size: 160% 100%;
+    background-position: 0% 50%;
+    font-size: 0.9rem;
+    font-weight: 600;
+    color: white;
+    box-shadow:
+      inset 0 1px 0 rgb(255 255 255 / 0.25),
+      0 12px 32px -12px rgb(99 102 241 / 0.9);
+    transition:
+      background-position 500ms ease,
+      box-shadow 300ms,
+      transform 150ms;
+  }
+
+  .auth-button:hover {
+    background-position: 100% 50%;
+    box-shadow:
+      inset 0 1px 0 rgb(255 255 255 / 0.3),
+      0 16px 40px -10px rgb(139 92 246 / 0.95);
+  }
+
+  .auth-button:active {
+    transform: scale(0.985);
+  }
+
+  .auth-button:disabled {
+    cursor: progress;
+    opacity: 0.75;
+  }
+
+  /* Light sweep across the button. */
+  .auth-button::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(
+      100deg,
+      transparent 30%,
+      rgb(255 255 255 / 0.35) 50%,
+      transparent 70%
+    );
+    transform: translateX(-120%);
+    animation: auth-shimmer 3.2s ease-in-out infinite;
+  }
+
+  .auth-gradient-text {
+    background: linear-gradient(90deg, #38bdf8, #a78bfa 45%, #3ddc9a);
+    background-size: 200% 100%;
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+    animation: auth-gradient-pan 6s ease-in-out infinite alternate;
+  }
+}
+
+@keyframes auth-spin {
+  to {
+    --auth-angle: 360deg;
+  }
+}
+
+@keyframes auth-shimmer {
+  0%,
+  55% {
+    transform: translateX(-120%);
+  }
+  100% {
+    transform: translateX(120%);
+  }
+}
+
+@keyframes auth-gradient-pan {
+  from {
+    background-position: 0% 50%;
+  }
+  to {
+    background-position: 100% 50%;
+  }
+}
+
 @keyframes cosmic-drift {
   from {
     transform: translate3d(-2%, -1%, 0) scale(0.98);
   }
   to {
     transform: translate3d(2%, 1.5%, 0) scale(1.04);
+  }
+}
+
+/* ---------------------------------------------------------------------------
+   Dashboard
+
+   Chrome only — glow, sheen, gradient ink on the hero figure. Every reading
+   on the dashboard is plain text; nothing here carries meaning, so the
+   reduced-motion rule in the base layer can flatten all of it safely.
+   --------------------------------------------------------------------------- */
+
+@layer components {
+  .dash-hero {
+    box-shadow:
+      0 30px 90px -40px color-mix(in oklab, var(--accent) 55%, transparent),
+      inset 0 1px 0 color-mix(in oklab, white 8%, transparent);
+  }
+
+  /* A faint diagonal light sweep across the hero, every ~9s. */
+  .dash-hero__sheen {
+    pointer-events: none;
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+  }
+  .dash-hero__sheen::before {
+    content: '';
+    position: absolute;
+    inset: -50% auto -50% -40%;
+    width: 30%;
+    transform: rotate(18deg);
+    background: linear-gradient(
+      90deg,
+      transparent,
+      color-mix(in oklab, var(--accent) 10%, transparent),
+      transparent
+    );
+    animation: dash-sheen 9s ease-in-out infinite;
+  }
+
+  /* Gradient ink for the net-worth figure. Starts at full text colour so the
+     leading digits keep full contrast in both themes. */
+  .dash-figure {
+    background: linear-gradient(110deg, var(--text) 40%, var(--accent) 100%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+
+  .dash-panel__hairline {
+    pointer-events: none;
+    position: absolute;
+    inset: 0 1.5rem auto;
+    height: 1px;
+    background: linear-gradient(90deg, transparent, var(--panel-accent), transparent);
+    opacity: 0.55;
+    transition: opacity 300ms;
+  }
+  .dash-panel:hover .dash-panel__hairline {
+    opacity: 1;
+  }
+  .dash-panel:hover,
+  .dash-module:hover {
+    box-shadow: 0 24px 70px -38px var(--panel-accent);
+  }
+
+  .dash-panel__icon {
+    display: inline-grid;
+    place-items: center;
+    width: 2rem;
+    height: 2rem;
+    flex-shrink: 0;
+    border-radius: 0.75rem;
+    color: var(--panel-accent);
+    background: color-mix(in oklab, var(--panel-accent) 14%, transparent);
+    box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--panel-accent) 28%, transparent);
+  }
+
+  .dash-goal-fill {
+    background: linear-gradient(90deg, color-mix(in oklab, var(--viz-7) 70%, var(--accent)), var(--accent));
+  }
+
+  /* Bars grow in from their baseline on first paint. */
+  .dash-grow {
+    transform-origin: left center;
+    animation: dash-grow-x 800ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+    transition: width 600ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+  .dash-rise {
+    transform-origin: bottom center;
+    animation: dash-grow-y 700ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+    transition: height 600ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+
+  /* Stagger the panels in. Pure opacity/transform, so it costs no layout. */
+  .dash-stagger > * {
+    animation: dash-enter 500ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  }
+  .dash-stagger > *:nth-child(2) { animation-delay: 60ms; }
+  .dash-stagger > *:nth-child(3) { animation-delay: 120ms; }
+  .dash-stagger > *:nth-child(4) { animation-delay: 180ms; }
+  .dash-stagger > *:nth-child(5) { animation-delay: 240ms; }
+  .dash-stagger > *:nth-child(6) { animation-delay: 300ms; }
+  .dash-stagger > *:nth-child(n + 7) { animation-delay: 360ms; }
+}
+
+@keyframes dash-sheen {
+  0%,
+  60% {
+    transform: translateX(0) rotate(18deg);
+  }
+  100% {
+    transform: translateX(520%) rotate(18deg);
+  }
+}
+
+@keyframes dash-grow-x {
+  from {
+    transform: scaleX(0);
+  }
+}
+
+@keyframes dash-grow-y {
+  from {
+    transform: scaleY(0);
+  }
+}
+
+@keyframes dash-enter {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
   }
 }
