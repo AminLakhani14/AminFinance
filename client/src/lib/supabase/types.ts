@@ -17,6 +17,9 @@ import type {
   BudgetLog,
   BudgetChange,
   AssetClass,
+  CashAccount,
+  Liability,
+  Goal,
 } from '@aminfinance/shared';
 
 // Type aliases, not interfaces. The client validates rows with a mapped
@@ -83,6 +86,52 @@ export type BudgetChangeRow = {
   note: string | null;
 }
 
+export type CashAccountRow = {
+  id: string;
+  user_id: string;
+  label: string;
+  kind: CashAccount['kind'];
+  balance: number;
+  currency: string;
+  as_of: number;
+  liquid: boolean;
+  exclude_from_zakat: boolean;
+  note: string | null;
+}
+
+export type LiabilityRow = {
+  id: string;
+  user_id: string;
+  label: string;
+  balance: number;
+  currency: string;
+  as_of: number;
+  linked_item_id: string | null;
+  annual_rate_percent: number | null;
+  original_balance: number | null;
+  deductible_from_zakat: boolean;
+  note: string | null;
+}
+
+export type GoalRow = {
+  id: string;
+  user_id: string;
+  label: string;
+  target_amount: number;
+  currency: string;
+  target_date: number | null;
+  saved: number;
+  created_ms: number;
+  note: string | null;
+}
+
+/** One row per user: the settings that should follow them across devices. */
+export type UserSettingsRow = {
+  user_id: string;
+  data: Record<string, unknown>;
+  updated_at: number;
+}
+
 /**
  * Shaped the way `supabase-js` expects its generated types.
  *
@@ -122,6 +171,30 @@ export type Database = {
         Row: BudgetChangeRow;
         Insert: BudgetChangeRow;
         Update: Partial<BudgetChangeRow>;
+        Relationships: [];
+      };
+      cash_accounts: {
+        Row: CashAccountRow;
+        Insert: CashAccountRow;
+        Update: Partial<CashAccountRow>;
+        Relationships: [];
+      };
+      liabilities: {
+        Row: LiabilityRow;
+        Insert: LiabilityRow;
+        Update: Partial<LiabilityRow>;
+        Relationships: [];
+      };
+      goals: {
+        Row: GoalRow;
+        Insert: GoalRow;
+        Update: Partial<GoalRow>;
+        Relationships: [];
+      };
+      user_settings: {
+        Row: UserSettingsRow;
+        Insert: UserSettingsRow;
+        Update: Partial<UserSettingsRow>;
         Relationships: [];
       };
     };
@@ -279,5 +352,94 @@ export function fromBudgetChange(change: BudgetChange, userId: string): BudgetCh
     currency: change.currency,
     timestamp: change.timestamp,
     note: change.note ?? null,
+  };
+}
+
+export function toCashAccount(row: CashAccountRow): CashAccount {
+  return {
+    id: row.id,
+    label: row.label,
+    kind: row.kind,
+    balance: Number(row.balance),
+    currency: row.currency,
+    asOf: Number(row.as_of),
+    liquid: row.liquid,
+    ...(row.exclude_from_zakat && { excludeFromZakat: true }),
+    ...(row.note !== null && { note: row.note }),
+  };
+}
+
+export function fromCashAccount(account: CashAccount, userId: string): CashAccountRow {
+  return {
+    id: account.id,
+    user_id: userId,
+    label: account.label,
+    kind: account.kind,
+    balance: account.balance,
+    currency: account.currency,
+    as_of: account.asOf,
+    liquid: account.liquid,
+    exclude_from_zakat: account.excludeFromZakat ?? false,
+    note: account.note ?? null,
+  };
+}
+
+export function toLiability(row: LiabilityRow): Liability {
+  return {
+    id: row.id,
+    label: row.label,
+    balance: Number(row.balance),
+    currency: row.currency,
+    asOf: Number(row.as_of),
+    deductibleFromZakat: row.deductible_from_zakat,
+    ...(row.linked_item_id !== null && { linkedItemId: row.linked_item_id }),
+    ...(row.annual_rate_percent !== null && {
+      annualRatePercent: Number(row.annual_rate_percent),
+    }),
+    ...(row.original_balance !== null && { originalBalance: Number(row.original_balance) }),
+    ...(row.note !== null && { note: row.note }),
+  };
+}
+
+export function fromLiability(liability: Liability, userId: string): LiabilityRow {
+  return {
+    id: liability.id,
+    user_id: userId,
+    label: liability.label,
+    balance: liability.balance,
+    currency: liability.currency,
+    as_of: liability.asOf,
+    linked_item_id: liability.linkedItemId ?? null,
+    annual_rate_percent: liability.annualRatePercent ?? null,
+    original_balance: liability.originalBalance ?? null,
+    deductible_from_zakat: liability.deductibleFromZakat,
+    note: liability.note ?? null,
+  };
+}
+
+export function toGoal(row: GoalRow): Goal {
+  return {
+    id: row.id,
+    label: row.label,
+    targetAmount: Number(row.target_amount),
+    currency: row.currency,
+    targetDate: row.target_date === null ? null : Number(row.target_date),
+    saved: Number(row.saved),
+    createdAt: Number(row.created_ms),
+    ...(row.note !== null && { note: row.note }),
+  };
+}
+
+export function fromGoal(goal: Goal, userId: string): GoalRow {
+  return {
+    id: goal.id,
+    user_id: userId,
+    label: goal.label,
+    target_amount: goal.targetAmount,
+    currency: goal.currency,
+    target_date: goal.targetDate,
+    saved: goal.saved,
+    created_ms: goal.createdAt,
+    note: goal.note ?? null,
   };
 }

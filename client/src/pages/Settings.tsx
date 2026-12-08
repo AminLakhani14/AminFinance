@@ -52,7 +52,8 @@ export function Settings() {
       <div>
         <h1 className="text-xl font-semibold tracking-tight text-text">Settings</h1>
         <p className="mt-1 text-sm text-text-muted">
-          Preferences are stored on this device only.
+          Money settings (currency, zakat, tax, rates) follow your account to every device.
+          Theme, 3D and privacy stay per device.
         </p>
       </div>
 

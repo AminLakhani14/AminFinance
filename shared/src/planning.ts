@@ -8,9 +8,11 @@
  * against a threshold that moves with the silver price. Mixing the two would
  * put a fatwa-dependent number next to a broker-reconciled one.
  *
- * Like the rest of the user's book, everything here lives in the browser. A
- * salary, a zakat liability, and a savings goal are the three most private
- * numbers in this app, and none of them reaches the server.
+ * Like the rest of the user's book, everything here lives in the browser and
+ * in the user's own row-level-secured Supabase account, which is how it
+ * reaches their other devices. A salary, a zakat liability, and a savings
+ * goal are the three most private numbers in this app, and none of them
+ * reaches the API server.
  */
 
 /* ------------------------------------------------------------------ *

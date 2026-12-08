@@ -40,10 +40,44 @@ export interface SettingsState {
   tax: TaxSettings;
   /** User-maintained CPI and savings-rate figures. */
   rates: RateSettings;
+  /** Starred markets, as `assetClass:SYMBOL` keys, sorted. */
+  marketFavorites: string[];
+}
+
+/**
+ * The settings that follow the user to every device.
+ *
+ * Everything that changes a number — currency, zakat basis, tax rates, CPI —
+ * plus the starred markets. Left out are the ones that describe *this screen*:
+ * theme, 3D, privacy blur and quote polling are reasonably different on a
+ * phone and a laptop, and syncing them would fight the user on each device.
+ */
+export const SYNCED_SETTING_KEYS = [
+  'displayCurrency',
+  'riskFreeRatePercent',
+  'zakat',
+  'tax',
+  'rates',
+  'marketFavorites',
+] as const satisfies ReadonlyArray<keyof SettingsState>;
+
+export type SyncedSettings = Pick<SettingsState, (typeof SYNCED_SETTING_KEYS)[number]>;
+
+export function syncedSettingsOf(state: SettingsState): SyncedSettings {
+  return {
+    displayCurrency: state.displayCurrency,
+    riskFreeRatePercent: state.riskFreeRatePercent,
+    zakat: state.zakat,
+    tax: state.tax,
+    rates: state.rates,
+    marketFavorites: state.marketFavorites,
+  };
 }
 
 const STORAGE_KEY = 'aminfinance.settings';
 const THEME_KEY = 'aminfinance.theme';
+/** Where favorites lived before they joined the synced settings. */
+const LEGACY_FAVORITES_KEY = 'aminfinance.market-favorites.v1';
 
 const defaults: SettingsState = {
   theme: 'dark',
@@ -57,7 +91,47 @@ const defaults: SettingsState = {
   zakat: DEFAULT_ZAKAT_SETTINGS,
   tax: DEFAULT_TAX_SETTINGS,
   rates: DEFAULT_RATE_SETTINGS,
+  marketFavorites: [],
 };
+
+export const DEFAULT_SYNCED_SETTINGS: SyncedSettings = syncedSettingsOf(defaults);
+
+function cleanFavorites(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return [
+    ...new Set(value.filter((item): item is string => typeof item === 'string' && item.includes(':'))),
+  ].sort();
+}
+
+function readLegacyFavorites(): string[] {
+  try {
+    return cleanFavorites(JSON.parse(window.localStorage.getItem(LEGACY_FAVORITES_KEY) ?? '[]'));
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Lay a stored or synced partial over a base, group by group.
+ *
+ * The nested groups need their own merge: a top-level spread would take a
+ * stored `zakat` object wholesale, so a field added to ZakatSettings in a
+ * later release would arrive as undefined for every existing user — and an
+ * undefined nisab basis silently means "no zakat is ever due".
+ */
+function mergeSettings(base: SettingsState, partial: Partial<SettingsState>): SettingsState {
+  return {
+    ...base,
+    ...partial,
+    zakat: { ...base.zakat, ...(partial.zakat ?? {}) },
+    tax: { ...base.tax, ...(partial.tax ?? {}) },
+    rates: { ...base.rates, ...(partial.rates ?? {}) },
+    marketFavorites:
+      partial.marketFavorites === undefined
+        ? base.marketFavorites
+        : cleanFavorites(partial.marketFavorites),
+  };
+}
 
 function loadInitialState(): SettingsState {
   if (typeof window === 'undefined') return defaults;
@@ -67,17 +141,8 @@ function loadInitialState(): SettingsState {
     // Spread over defaults so a settings key added in a later release doesn't
     // read as undefined for existing users.
     const partial = (stored ?? {}) as Partial<SettingsState>;
-    // The nested groups need their own merge: a top-level spread would take a
-    // stored `zakat` object wholesale, so a field added to ZakatSettings in a
-    // later release would arrive as undefined for every existing user — and
-    // an undefined nisab basis silently means "no zakat is ever due".
-    const merged: SettingsState = {
-      ...defaults,
-      ...partial,
-      zakat: { ...defaults.zakat, ...(partial.zakat ?? {}) },
-      tax: { ...defaults.tax, ...(partial.tax ?? {}) },
-      rates: { ...defaults.rates, ...(partial.rates ?? {}) },
-    };
+    const merged = mergeSettings(defaults, partial);
+    if (partial.marketFavorites === undefined) merged.marketFavorites = readLegacyFavorites();
     // index.html already applied the theme class from its own key; keep the
     // two in sync so a manual localStorage edit can't desync them.
     const themeFromDom = document.documentElement.classList.contains('dark')
@@ -154,6 +219,31 @@ const settingsSlice = createSlice({
       state.rates = { ...state.rates, ...action.payload, updatedAt: Date.now() };
       persist(state);
     },
+    toggleMarketFavorite(state, action: PayloadAction<string>) {
+      const key = action.payload;
+      state.marketFavorites = state.marketFavorites.includes(key)
+        ? state.marketFavorites.filter((k) => k !== key)
+        : [...state.marketFavorites, key].sort();
+      persist(state);
+    },
+    /**
+     * Adopt the settings another device saved. Only the synced keys are
+     * read from the payload, so a cloud document can never flip this
+     * device's theme or privacy blur.
+     */
+    applySyncedSettings(state, action: PayloadAction<Record<string, unknown>>) {
+      const incoming: Partial<SettingsState> = {};
+      for (const key of SYNCED_SETTING_KEYS) {
+        if (key in action.payload) {
+          (incoming as Record<string, unknown>)[key] = action.payload[key];
+        }
+      }
+      const next = mergeSettings(state as SettingsState, incoming);
+      for (const key of SYNCED_SETTING_KEYS) {
+        (state as Record<string, unknown>)[key] = next[key];
+      }
+      persist(state);
+    },
   },
 });
 
@@ -168,6 +258,8 @@ export const {
   setZakatSettings,
   setTaxSettings,
   setRateSettings,
+  toggleMarketFavorite,
+  applySyncedSettings,
 } = settingsSlice.actions;
 
 export default settingsSlice.reducer;

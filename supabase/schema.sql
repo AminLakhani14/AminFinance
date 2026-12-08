@@ -110,6 +110,73 @@ create table if not exists public.budget_changes (
 create index if not exists budget_changes_user_month_idx
   on public.budget_changes (user_id, month);
 
+-- -------------------------------------------------------------- cash accounts
+
+create table if not exists public.cash_accounts (
+  id                 text primary key,
+  user_id            uuid not null references auth.users (id) on delete cascade,
+  label              text not null,
+  kind               text not null,
+  balance            numeric not null,
+  currency           text not null,
+  as_of              bigint not null,
+  liquid             boolean not null default true,
+  exclude_from_zakat boolean not null default false,
+  note               text,
+  created_at         timestamptz not null default now()
+);
+
+create index if not exists cash_accounts_user_idx on public.cash_accounts (user_id);
+
+-- ---------------------------------------------------------------- liabilities
+
+create table if not exists public.liabilities (
+  id                    text primary key,
+  user_id               uuid not null references auth.users (id) on delete cascade,
+  label                 text not null,
+  balance               numeric not null check (balance >= 0),
+  currency              text not null,
+  as_of                 bigint not null,
+  linked_item_id        text,
+  annual_rate_percent   numeric,
+  original_balance      numeric,
+  deductible_from_zakat boolean not null default true,
+  note                  text,
+  created_at            timestamptz not null default now()
+);
+
+create index if not exists liabilities_user_idx on public.liabilities (user_id);
+
+-- ---------------------------------------------------------------------- goals
+
+create table if not exists public.goals (
+  id            text primary key,
+  user_id       uuid not null references auth.users (id) on delete cascade,
+  label         text not null,
+  target_amount numeric not null check (target_amount >= 0),
+  currency      text not null,
+  target_date   bigint,
+  saved         numeric not null default 0,
+  -- Epoch ms, as the client stores it. `created_at` is the row's own stamp.
+  created_ms    bigint not null,
+  note          text,
+  created_at    timestamptz not null default now()
+);
+
+create index if not exists goals_user_idx on public.goals (user_id);
+
+-- ---------------------------------------------------------------- settings
+--
+-- One row per user. A JSON document rather than a column per field: the
+-- settings shape grows with the app, and the client already merges a stored
+-- object over its defaults, so an added field needs no migration.
+
+create table if not exists public.user_settings (
+  user_id    uuid primary key references auth.users (id) on delete cascade,
+  data       jsonb not null,
+  updated_at bigint not null
+);
+
 -- ------------------------------------------------------- row-level security
 --
 -- Without these policies the anon key would read every user's rows. RLS is
@@ -120,6 +187,10 @@ alter table public.snapshots    enable row level security;
 alter table public.budget         enable row level security;
 alter table public.budget_logs    enable row level security;
 alter table public.budget_changes enable row level security;
+alter table public.cash_accounts  enable row level security;
+alter table public.liabilities    enable row level security;
+alter table public.goals          enable row level security;
+alter table public.user_settings  enable row level security;
 
 create policy "own transactions" on public.transactions
   for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
@@ -135,3 +206,63 @@ create policy "own budget logs" on public.budget_logs
 
 create policy "own budget changes" on public.budget_changes
   for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
+
+drop policy if exists "own cash accounts" on public.cash_accounts;
+create policy "own cash accounts" on public.cash_accounts
+  for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
+
+drop policy if exists "own liabilities" on public.liabilities;
+create policy "own liabilities" on public.liabilities
+  for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
+
+drop policy if exists "own goals" on public.goals;
+create policy "own goals" on public.goals
+  for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
+
+drop policy if exists "own settings" on public.user_settings;
+create policy "own settings" on public.user_settings
+  for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
+
+-- ------------------------------------------------------------------ realtime
+--
+-- Realtime still applies each table's RLS policy per subscriber, so joining
+-- the publication exposes no row to anyone but its owner.
+
+do $$
+declare
+  t text;
+begin
+  foreach t in array array[
+    'transactions', 'snapshots', 'budget', 'budget_logs', 'budget_changes',
+    'cash_accounts', 'liabilities', 'goals', 'user_settings'
+  ] loop
+    if not exists (
+      select 1 from pg_publication_tables
+      where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = t
+    ) then
+      execute format('alter publication supabase_realtime add table public.%I', t);
+    end if;
+  end loop;
+end $$;
+
+-- ------------------------------------------------------------------ realtime
+--
+-- Realtime still applies each table's RLS policy per subscriber, so joining
+-- the publication exposes no row to anyone but its owner.
+
+do $$
+declare
+  t text;
+begin
+  foreach t in array array[
+    'transactions', 'snapshots', 'budget', 'budget_logs', 'budget_changes',
+    'cash_accounts', 'liabilities', 'goals', 'user_settings'
+  ] loop
+    if not exists (
+      select 1 from pg_publication_tables
+      where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = t
+    ) then
+      execute format('alter publication supabase_realtime add table public.%I', t);
+    end if;
+  end loop;
+end $$;

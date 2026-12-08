@@ -43,4 +43,14 @@ export const mirror = {
   touchBudgetChanges(ids: string[]): void {
     markDirty('budgetChanges', ids);
   },
+  /** Cash accounts, debts and goals — same contract as the detail rows. */
+  touchCash(ids: string[]): void {
+    markDirty('cash', ids);
+  },
+  touchLiabilities(ids: string[]): void {
+    markDirty('liabilities', ids);
+  },
+  touchGoals(ids: string[]): void {
+    markDirty('goals', ids);
+  },
 };

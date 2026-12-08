@@ -23,7 +23,12 @@ export type SyncedTable =
   | 'budget'
   | 'snapshots'
   | 'budgetLogs'
-  | 'budgetChanges';
+  | 'budgetChanges'
+  | 'cash'
+  | 'liabilities'
+  | 'goals'
+  /** One id, `me`: the user's synced settings document. */
+  | 'settings';
 
 const OUTBOX_KEY = 'aminfinance:outbox:v1';
 const knownKey = (userId: string, table: SyncedTable) => `aminfinance:known:${userId}:${table}:v1`;
@@ -31,7 +36,17 @@ const knownKey = (userId: string, table: SyncedTable) => `aminfinance:known:${us
 type Outbox = Record<SyncedTable, Record<string, number>>;
 
 function emptyOutbox(): Outbox {
-  return { transactions: {}, budget: {}, snapshots: {}, budgetLogs: {}, budgetChanges: {} };
+  return {
+    transactions: {},
+    budget: {},
+    snapshots: {},
+    budgetLogs: {},
+    budgetChanges: {},
+    cash: {},
+    liabilities: {},
+    goals: {},
+    settings: {},
+  };
 }
 
 function readJson<T>(key: string, fallback: T): T {

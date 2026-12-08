@@ -1,23 +1,18 @@
 /**
- * Sync state, and the two controls that act on it.
+ * Sync state, reported — there is nothing to press.
  *
- * Sync is automatic, so this card mostly reports: when the last sync ran and
- * whether any edits are still waiting to upload. "Sync now" stays as a
- * fallback for the impatient, not as something the user has to remember.
+ * Every edit uploads on its own within a moment, and changes made on another
+ * device arrive over Realtime as they happen, so the card only says whether
+ * that is working and whether anything is still waiting to go up.
  */
-import { useState } from 'react';
 import { Card, CardBody, CardHeader } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { useAuth, signOut } from '@/lib/supabase/useAuth';
 import { isSupabaseConfigured } from '@/lib/supabase/client';
-import { syncAll, useSyncStatus } from '@/lib/supabase/sync';
+import { useSyncStatus } from '@/lib/supabase/sync';
 
 export function CloudSyncCard() {
   const { user } = useAuth();
-  const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState<string | null>(null);
-  const [failed, setFailed] = useState(false);
-
   const status = useSyncStatus();
 
   if (!isSupabaseConfigured) {
@@ -35,30 +30,9 @@ export function CloudSyncCard() {
     );
   }
 
-  async function handleSync() {
-    setBusy(true);
-    setMessage(null);
-    setFailed(false);
-    try {
-      const result = await syncAll();
-      const pulled =
-        result.pulled.transactions +
-        result.pulled.budget +
-        result.pulled.budgetDetails +
-        result.pulled.snapshots;
-      const pushed =
-        result.pushed.transactions +
-        result.pushed.budget +
-        result.pushed.budgetDetails +
-        result.pushed.snapshots;
-      setMessage(`Synced. ${pulled} row(s) pulled, ${pushed} pushed.`);
-    } catch (error) {
-      setFailed(true);
-      setMessage(error instanceof Error ? error.message : 'Sync failed.');
-    } finally {
-      setBusy(false);
-    }
-  }
+  const lastSynced = status.lastSyncedAt
+    ? new Date(status.lastSyncedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+    : null;
 
   return (
     <Card>
@@ -69,12 +43,22 @@ export function CloudSyncCard() {
             Signed in as <span className="text-text">{user?.email}</span>
           </p>
 
-          <p className="text-sm text-text-muted" role="status">
+          <p className="flex items-center gap-2 text-sm text-text-muted" role="status">
+            <span
+              aria-hidden="true"
+              className={`inline-block h-2 w-2 rounded-full ${status.live ? 'bg-positive' : 'bg-text-muted'}`}
+            />
             {status.syncing
               ? 'Syncing…'
-              : status.lastSyncedAt
-                ? `Syncs automatically · last synced ${new Date(status.lastSyncedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
+              : status.live
+                ? 'Live — changes from your other devices appear instantly'
                 : 'Syncs automatically'}
+            {!status.syncing && lastSynced && ` · last synced ${lastSynced}`}
+          </p>
+
+          <p className="text-xs text-text-muted">
+            Portfolio, budget, cash, debts, goals and your zakat, tax and rate settings are
+            saved to your account and shared between the web and the phone.
           </p>
 
           {status.pending > 0 && (
@@ -86,20 +70,8 @@ export function CloudSyncCard() {
             </p>
           )}
 
-          {message && (
-            <p
-              className={failed ? 'text-sm text-negative' : 'text-sm text-text-muted'}
-              role="status"
-            >
-              {message}
-            </p>
-          )}
-
           <div className="flex gap-2">
-            <Button onClick={handleSync} disabled={busy}>
-              {busy ? 'Syncing…' : 'Sync now'}
-            </Button>
-            <Button variant="ghost" onClick={() => void signOut()} disabled={busy}>
+            <Button variant="ghost" onClick={() => void signOut()}>
               Sign out
             </Button>
           </div>

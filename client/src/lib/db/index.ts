@@ -1030,10 +1030,10 @@ export async function carryForwardRecurring(
 /* ------------------------------------------------------------------ *
  * Cash, liabilities, goals
  *
- * Local-only for now: `mirror` has no cash/goal channel, and adding one means
- * a Supabase table plus a `cloud.ts` round-trip. Until that exists these
- * three tables do not reach the cloud backup, which Settings must say plainly
- * rather than letting the user assume a synced balance is safe.
+ * Mirrored like every other table: each write marks its row in the outbox and
+ * the sync pushes it, so a balance added on one device appears on the others.
+ * `debtRepayments` is the exception — it is derived from the budget and the
+ * debt, and every device recomputes it rather than syncing a copy.
  * ------------------------------------------------------------------ */
 
 export async function getCashAccounts(): Promise<CashAccount[]> {
@@ -1042,10 +1042,12 @@ export async function getCashAccounts(): Promise<CashAccount[]> {
 
 export async function putCashAccount(account: CashAccount): Promise<void> {
   await db.cash.put(account);
+  mirror.touchCash([account.id]);
 }
 
 export async function deleteCashAccount(id: string): Promise<void> {
   await db.cash.delete(id);
+  mirror.touchCash([id]);
 }
 
 export async function getLiabilities(): Promise<Liability[]> {
@@ -1054,6 +1056,7 @@ export async function getLiabilities(): Promise<Liability[]> {
 
 export async function putLiability(liability: Liability): Promise<void> {
   await db.liabilities.put(liability);
+  mirror.touchLiabilities([liability.id]);
   // Linking a debt to a sheet row, or changing its rate, changes what its
   // history means — recompute immediately rather than waiting for the next
   // budget edit.
@@ -1068,6 +1071,7 @@ export async function deleteLiability(id: string): Promise<void> {
     const rows = await db.debtRepayments.where('liabilityId').equals(id).toArray();
     if (rows.length > 0) await db.debtRepayments.bulkDelete(rows.map((r) => r.id));
   });
+  mirror.touchLiabilities([id]);
 }
 
 /**
@@ -1163,6 +1167,9 @@ export async function syncLinkedDebts(): Promise<string[]> {
         }
       }
 
+      // A recomputed balance is the same on every device given the same
+      // budget, so pushing it converges rather than ping-pongs.
+      mirror.touchLiabilities(changed);
       return changed;
     },
   );
@@ -1215,10 +1222,12 @@ export async function getGoals(): Promise<Goal[]> {
 
 export async function putGoal(goal: Goal): Promise<void> {
   await db.goals.put(goal);
+  mirror.touchGoals([goal.id]);
 }
 
 export async function deleteGoal(id: string): Promise<void> {
   await db.goals.delete(id);
+  mirror.touchGoals([id]);
 }
 
 /**
