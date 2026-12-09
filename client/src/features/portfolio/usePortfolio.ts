@@ -5,7 +5,7 @@
  * allocation, and totals. Everything is computed on read and memoized; nothing
  * derived is stored, which is what keeps the numbers from going stale.
  */
-import { useMemo } from 'react';
+import { useEffect, useMemo } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import type { Transaction, PortfolioSummary, Quote } from '@aminfinance/shared';
 import { db } from '@/lib/db';
@@ -13,14 +13,21 @@ import { useAppSelector } from '@/app/hooks';
 import { useGetQuotesQuery, useGetFxQuery } from '@/services/endpoints';
 import { buildPositions, buildHoldings, type HoldingWithFlags } from '@/lib/calc/costBasis';
 import { toFiatCode } from '@/lib/calc/currency';
+import { rememberQuotes, useLastQuotes } from '@/lib/quotes/lastQuotes';
 
 export interface PortfolioState {
   transactions: Transaction[];
   holdings: HoldingWithFlags[];
   summary: PortfolioSummary;
   quotes: Map<string, Quote>;
-  /** Symbols the server could not price. */
+  /** Symbols with no price at all — neither live nor remembered. */
   quoteErrors: Record<string, string>;
+  /**
+   * Symbols priced from a remembered quote rather than the server's current
+   * answer — the phone's PSX read, or the last good server price — with the
+   * time that price is from. The UI shows that date beside them.
+   */
+  fallbackPrices: Array<{ symbol: string; timestamp: number }>;
   isLoading: boolean;
   isEmpty: boolean;
   /** Seconds since the underlying quote data was fetched. */
@@ -72,11 +79,39 @@ export function usePortfolio(): PortfolioState {
 
   const fxQuery = useGetFxQuery('USD');
 
-  const quotes = useMemo(() => {
-    const map = new Map<string, Quote>();
-    for (const q of quotesQuery.data?.quotes ?? []) map.set(q.symbol, q);
-    return map;
+  // Every good server price is remembered, so a later failure still has one.
+  useEffect(() => {
+    if (quotesQuery.data?.quotes) rememberQuotes(quotesQuery.data.quotes);
   }, [quotesQuery.data]);
+
+  const lastQuotes = useLastQuotes();
+
+  /**
+   * The newest price per held symbol: the server's current answer, or a
+   * remembered one when that is newer or the server had none. A PSX price the
+   * phone read minutes ago beats the server's fifteen-minute-delayed one.
+   */
+  const { quotes, fallbackPrices } = useMemo(() => {
+    const live = new Map<string, Quote>();
+    for (const q of quotesQuery.data?.quotes ?? []) live.set(q.symbol, q);
+
+    const map = new Map(live);
+    const fallback: Array<{ symbol: string; timestamp: number }> = [];
+    for (const symbol of symbols) {
+      const remembered = lastQuotes.get(symbol);
+      const current = live.get(symbol);
+      if (!remembered || (current && current.timestamp >= remembered.timestamp)) continue;
+      map.set(symbol, remembered);
+      if (!current) fallback.push({ symbol, timestamp: remembered.timestamp });
+    }
+    return { quotes: map, fallbackPrices: fallback };
+  }, [quotesQuery.data, lastQuotes, symbols]);
+
+  const quoteErrors = useMemo(() => {
+    const errors: Record<string, string> = { ...(quotesQuery.data?.errors ?? {}) };
+    for (const symbol of Object.keys(errors)) if (quotes.has(symbol)) delete errors[symbol];
+    return errors;
+  }, [quotesQuery.data, quotes]);
 
   /**
    * Currency conversion. Falls back to 1:1 when rates are unavailable rather
@@ -165,8 +200,10 @@ export function usePortfolio(): PortfolioState {
     holdings,
     summary,
     quotes,
-    quoteErrors: quotesQuery.data?.errors ?? {},
-    isLoading: transactions === undefined || (symbols.length > 0 && quotesQuery.isLoading),
+    quoteErrors,
+    fallbackPrices,
+    isLoading:
+      transactions === undefined || (symbols.length > 0 && quotesQuery.isLoading && quotes.size === 0),
     isEmpty: (transactions?.length ?? 0) === 0,
     dataAgeSeconds: 0,
     convert,

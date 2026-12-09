@@ -177,6 +177,29 @@ create table if not exists public.user_settings (
   updated_at bigint not null
 );
 
+-- ---------------------------------------------------------------- psx quotes
+--
+-- PSX prices the Android app reads from the exchange's public company pages,
+-- which the hosted backend cannot reach. One row per user and symbol, the
+-- newest price; every device values the portfolio from it.
+
+create table if not exists public.psx_quotes (
+  user_id        uuid not null references auth.users (id) on delete cascade,
+  symbol         text not null,
+  price          numeric not null check (price > 0),
+  change         numeric not null default 0,
+  change_percent numeric not null default 0,
+  previous_close numeric,
+  day_open       numeric,
+  day_high       numeric,
+  day_low        numeric,
+  volume         numeric,
+  currency       text not null default 'PKR',
+  quoted_at      bigint not null,
+  fetched_at     bigint not null,
+  primary key (user_id, symbol)
+);
+
 -- ------------------------------------------------------- row-level security
 --
 -- Without these policies the anon key would read every user's rows. RLS is
@@ -191,6 +214,7 @@ alter table public.cash_accounts  enable row level security;
 alter table public.liabilities    enable row level security;
 alter table public.goals          enable row level security;
 alter table public.user_settings  enable row level security;
+alter table public.psx_quotes     enable row level security;
 
 create policy "own transactions" on public.transactions
   for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
@@ -223,6 +247,10 @@ drop policy if exists "own settings" on public.user_settings;
 create policy "own settings" on public.user_settings
   for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
 
+drop policy if exists "own psx quotes" on public.psx_quotes;
+create policy "own psx quotes" on public.psx_quotes
+  for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
+
 -- ------------------------------------------------------------------ realtime
 --
 -- Realtime still applies each table's RLS policy per subscriber, so joining
@@ -234,7 +262,7 @@ declare
 begin
   foreach t in array array[
     'transactions', 'snapshots', 'budget', 'budget_logs', 'budget_changes',
-    'cash_accounts', 'liabilities', 'goals', 'user_settings'
+    'cash_accounts', 'liabilities', 'goals', 'user_settings', 'psx_quotes'
   ] loop
     if not exists (
       select 1 from pg_publication_tables
@@ -256,7 +284,7 @@ declare
 begin
   foreach t in array array[
     'transactions', 'snapshots', 'budget', 'budget_logs', 'budget_changes',
-    'cash_accounts', 'liabilities', 'goals', 'user_settings'
+    'cash_accounts', 'liabilities', 'goals', 'user_settings', 'psx_quotes'
   ] loop
     if not exists (
       select 1 from pg_publication_tables

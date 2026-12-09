@@ -14,6 +14,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { useAuth } from '@/lib/supabase/useAuth';
 import { isSupabaseConfigured } from '@/lib/supabase/client';
 import { syncAll, startAutoSync } from '@/lib/supabase/sync';
+import { startPriceSync } from '@/lib/quotes/priceSync';
 import { db } from '@/lib/db';
 import { SignInPanel } from './SignInPanel';
 
@@ -59,6 +60,12 @@ export function AuthGate({ children }: { children: ReactNode }) {
       cancelled = true;
       stop?.();
     };
+  }, [userId]);
+
+  // PSX prices the phone collects, shared to every device (lib/quotes).
+  useEffect(() => {
+    if (!userId) return;
+    return startPriceSync();
   }, [userId]);
 
   if (!isSupabaseConfigured) return <>{children}</>;

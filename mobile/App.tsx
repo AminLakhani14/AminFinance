@@ -13,6 +13,9 @@
  *  - links to other sites open in the phone's browser, not inside the app;
  *  - Excel, PDF and CSV exports, which the web app hands to the browser as
  *    blob downloads a WebView cannot save, go to Android's share sheet;
+ *  - PSX company pages, which the hosted backend cannot reach and the page
+ *    cannot read across origins, are fetched over the phone's connection for
+ *    the web app to read prices from (client/src/lib/quotes);
  *  - the splash screen stays up until the app has painted;
  *  - a crashed WebView renderer reloads instead of leaving a blank screen.
  */
@@ -167,6 +170,76 @@ function isDownload(value: unknown): value is DownloadMessage {
   return v?.type === 'download' && typeof v.base64 === 'string';
 }
 
+// ------------------------------------------------------------ PSX pages
+//
+// Only the exchange's own company pages, only for ticker-shaped symbols: the
+// page asks, but the native side decides what it may fetch.
+
+const PSX_COMPANY_URL = 'https://dps.psx.com.pk/company/';
+const PSX_SYMBOL = /^[A-Z0-9][A-Z0-9.-]{0,14}$/;
+const PSX_MAX_SYMBOLS = 40;
+const PSX_TIMEOUT_MS = 20_000;
+/** A company page is ~70 KB; anything far larger is not one. */
+const PSX_MAX_PAGE_CHARS = 400_000;
+
+interface PsxPagesMessage {
+  type: 'psx-pages';
+  id: string;
+  symbols: string[];
+}
+
+function isPsxPages(value: unknown): value is PsxPagesMessage {
+  const v = value as Partial<PsxPagesMessage> | null;
+  return (
+    v?.type === 'psx-pages' &&
+    typeof v.id === 'string' &&
+    /^[\w-]{1,64}$/.test(v.id) &&
+    Array.isArray(v.symbols)
+  );
+}
+
+async function fetchPsxPage(symbol: string): Promise<string | null> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), PSX_TIMEOUT_MS);
+  try {
+    const res = await fetch(`${PSX_COMPANY_URL}${symbol}`, {
+      headers: { accept: 'text/html' },
+      signal: controller.signal,
+    });
+    if (!res.ok) return null;
+    const html = await res.text();
+    return html.length <= PSX_MAX_PAGE_CHARS ? html : null;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Two at a time: quick for a handful of stocks, gentle on the exchange's site. */
+async function fetchPsxPages(rawSymbols: unknown[]): Promise<Record<string, string>> {
+  const symbols = [
+    ...new Set(
+      rawSymbols
+        .filter((s): s is string => typeof s === 'string')
+        .map((s) => s.trim().toUpperCase())
+        .filter((s) => PSX_SYMBOL.test(s)),
+    ),
+  ].slice(0, PSX_MAX_SYMBOLS);
+
+  const pages: Record<string, string> = {};
+  let next = 0;
+  const worker = async () => {
+    while (next < symbols.length) {
+      const symbol = symbols[next++]!;
+      const html = await fetchPsxPage(symbol);
+      if (html) pages[symbol] = html;
+    }
+  };
+  await Promise.all([worker(), worker()]);
+  return pages;
+}
+
 export default function App() {
   return (
     <SafeAreaProvider>
@@ -209,6 +282,17 @@ function Shell() {
     try {
       message = JSON.parse(event.nativeEvent.data);
     } catch {
+      return;
+    }
+    if (isPsxPages(message)) {
+      const pages = await fetchPsxPages(message.symbols);
+      // JSON is valid JavaScript, so the reply is passed as literals, never
+      // spliced in as code.
+      webview.current?.injectJavaScript(
+        `window.__aminfinanceNativeReply && window.__aminfinanceNativeReply(${JSON.stringify(
+          message.id,
+        )}, ${JSON.stringify({ pages })}); true;`,
+      );
       return;
     }
     if (!isDownload(message)) return;

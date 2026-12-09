@@ -20,6 +20,7 @@ import type {
   CashAccount,
   Liability,
   Goal,
+  Quote,
 } from '@aminfinance/shared';
 
 // Type aliases, not interfaces. The client validates rows with a mapped
@@ -132,6 +133,62 @@ export type UserSettingsRow = {
   updated_at: number;
 }
 
+/** The newest PSX price for one symbol, as the phone read it. */
+export type PsxQuoteRow = {
+  user_id: string;
+  symbol: string;
+  price: number;
+  change: number;
+  change_percent: number;
+  previous_close: number | null;
+  day_open: number | null;
+  day_high: number | null;
+  day_low: number | null;
+  volume: number | null;
+  currency: string;
+  quoted_at: number;
+  fetched_at: number;
+}
+
+const numOrNull = (value: unknown): number | null =>
+  value === null || value === undefined || !Number.isFinite(Number(value)) ? null : Number(value);
+
+export function fromPsxQuote(quote: Quote, userId: string, fetchedAt: number): PsxQuoteRow {
+  return {
+    user_id: userId,
+    symbol: quote.symbol,
+    price: quote.price,
+    change: quote.change,
+    change_percent: quote.changePercent,
+    previous_close: quote.previousClose,
+    day_open: quote.dayOpen,
+    day_high: quote.dayHigh,
+    day_low: quote.dayLow,
+    volume: quote.volume,
+    currency: quote.currency,
+    quoted_at: quote.timestamp,
+    fetched_at: fetchedAt,
+  };
+}
+
+/** Numeric columns can arrive as strings; every one is coerced here. */
+export function toPsxQuote(row: PsxQuoteRow): Quote {
+  return {
+    symbol: row.symbol,
+    assetClass: 'stock',
+    price: Number(row.price),
+    change: Number(row.change) || 0,
+    changePercent: Number(row.change_percent) || 0,
+    previousClose: numOrNull(row.previous_close),
+    dayOpen: numOrNull(row.day_open),
+    dayHigh: numOrNull(row.day_high),
+    dayLow: numOrNull(row.day_low),
+    volume: numOrNull(row.volume),
+    currency: row.currency,
+    timestamp: Number(row.quoted_at),
+  };
+}
+
 /**
  * Shaped the way `supabase-js` expects its generated types.
  *
@@ -195,6 +252,12 @@ export type Database = {
         Row: UserSettingsRow;
         Insert: UserSettingsRow;
         Update: Partial<UserSettingsRow>;
+        Relationships: [];
+      };
+      psx_quotes: {
+        Row: PsxQuoteRow;
+        Insert: PsxQuoteRow;
+        Update: Partial<PsxQuoteRow>;
         Relationships: [];
       };
     };

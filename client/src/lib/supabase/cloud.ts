@@ -20,6 +20,7 @@ import type {
   CashAccount,
   Liability,
   Goal,
+  Quote,
 } from '@aminfinance/shared';
 import { supabase } from './client';
 import {
@@ -39,6 +40,9 @@ import {
   toCashAccount,
   toLiability,
   toGoal,
+  fromPsxQuote,
+  toPsxQuote,
+  type PsxQuoteRow,
   type TransactionRow,
   type SnapshotRow,
   type BudgetRow,
@@ -303,6 +307,29 @@ export async function pullLiabilities(): Promise<Liability[]> {
 
 export async function pullGoals(): Promise<Goal[]> {
   return (await fetchAll<GoalRow>('goals', 'id')).map(toGoal);
+}
+
+// ------------------------------------------------------------- psx quotes
+//
+// Not part of sync: these are prices, not the user's entries. The phone
+// writes the newest one per symbol; every device reads them (lib/quotes).
+
+/** Every PSX price saved for this user, newest per symbol. */
+export async function pullPsxQuotes(): Promise<Quote[]> {
+  if (!supabase || !(await currentUserId())) return [];
+  const { data, error } = await supabase.from('psx_quotes').select('*');
+  if (error) raise('psx_quotes', error);
+  return ((data ?? []) as PsxQuoteRow[]).map(toPsxQuote).filter((q) => q.price > 0);
+}
+
+/** Save the phone's latest PSX prices, one row per symbol. */
+export async function pushPsxQuotes(quotes: Quote[]): Promise<void> {
+  const userId = await currentUserId();
+  if (!userId || !supabase || quotes.length === 0) return;
+  const fetchedAt = Date.now();
+  const rows = quotes.map((q) => fromPsxQuote(q, userId, fetchedAt));
+  const { error } = await supabase.from('psx_quotes').upsert(rows, { onConflict: 'user_id,symbol' });
+  if (error) raise('psx_quotes', error);
 }
 
 /** This user's settings document, or null when none has been saved yet. */

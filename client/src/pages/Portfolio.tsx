@@ -18,14 +18,23 @@ import {
   formatCurrency,
   formatPercent,
   formatDate,
+  formatTime,
   directionClass,
 } from '@/lib/format';
 import { formatHoldingQuantity } from '@/lib/units';
 import { cn } from '@/lib/utils';
 
 export function Portfolio() {
-  const { holdings, summary, transactions, convert, displayCurrency, isEmpty, quoteErrors } =
-    usePortfolio();
+  const {
+    holdings,
+    summary,
+    transactions,
+    convert,
+    displayCurrency,
+    isEmpty,
+    quoteErrors,
+    fallbackPrices,
+  } = usePortfolio();
   const [dialogOpen, setDialogOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   const [editing, setEditing] = useState<Transaction | null>(null);
@@ -120,6 +129,19 @@ export function Portfolio() {
         <p className="rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-xs text-text">
           Could not price: {Object.keys(quoteErrors).join(', ')}. Those rows show cost
           basis instead of market value.
+          {holdings.some((h) => h.assetClass === 'stock' && h.symbol in quoteErrors)
+            ? ' Open the AminFinance Android app to fetch PSX prices.'
+            : ''}
+        </p>
+      ) : null}
+
+      {fallbackPrices.length > 0 ? (
+        <p className="rounded-lg border border-border bg-surface-sunken px-3 py-2 text-xs text-text-muted">
+          Last known price used for{' '}
+          {fallbackPrices
+            .map((p) => `${p.symbol} (${formatDate(p.timestamp)}, ${formatTime(p.timestamp)})`)
+            .join(', ')}
+          . PSX prices are read by the Android app while it is open.
         </p>
       ) : null}
 
