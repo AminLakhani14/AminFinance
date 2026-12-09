@@ -157,8 +157,48 @@ function pick(stats: Array<[string, string]>, labelPrefix: string): string | und
   return stats.find(([label]) => label.toLowerCase().startsWith(needle))?.[1];
 }
 
+/**
+ * Issuer fundamentals: TradingView's scanner first, the company page second.
+ *
+ * The company page still renders, but not for the hosted server: from Render
+ * every request to dps.psx.com.pk fails at the network level, so the asset
+ * page showed no market cap, P/E or 52-week range and every equity logo fell
+ * back to a monogram. The scanner answers from the same host that already
+ * serves our prices, carries the same figures (its 52-week range matches the
+ * exchange's to the paisa), and costs one batched request for many symbols.
+ */
 export async function getFundamentals(rawSymbol: string): Promise<Fundamentals> {
   const symbol = normalizeSymbol(rawSymbol);
+  try {
+    const profile = await tradingview.getProfile(symbol);
+    if (profile && (profile.marketCap !== null || profile.peRatio !== null || profile.name)) {
+      return {
+        symbol,
+        assetClass: 'stock',
+        name: profile.name ?? symbol,
+        currency: CURRENCY,
+        marketCap: profile.marketCap,
+        peRatio: profile.peRatio,
+        epsTtm: profile.epsTtm,
+        dividendYield: profile.dividendYield,
+        beta: profile.beta ?? null,
+        sector: profile.sector,
+        industry: profile.industry ?? null,
+        exchange: 'PSX',
+        description: null,
+        logoUrl: profile.logoUrl ?? null,
+        weekHigh52: profile.weekHigh52 ?? null,
+        weekLow52: profile.weekLow52 ?? null,
+        circulatingSupply: null,
+      };
+    }
+  } catch {
+    // Fall through to the company page.
+  }
+  return getFundamentalsFromCompanyPage(symbol);
+}
+
+async function getFundamentalsFromCompanyPage(symbol: string): Promise<Fundamentals> {
   await gate();
   const html = await httpGetText(`${BASE}/company/${symbol}`, {
     provider: PROVIDER,

@@ -39,18 +39,27 @@ export function useIssuerLogos(symbols: string[]): Map<string, string | null> {
   const key = symbols.join(',');
 
   useEffect(() => {
-    const pending = symbols.filter((s) => s && !requested.current.has(s)).slice(0, BATCH_LIMIT);
-    if (pending.length === 0) return;
+    const unseen = symbols.filter((s) => s && !requested.current.has(s));
+    if (unseen.length === 0) return;
 
     // Marked before the request, not after: the effect can run again while
     // this one is still in flight, and the second run must not re-ask.
-    for (const symbol of pending) requested.current.add(symbol);
+    for (const symbol of unseen) requested.current.add(symbol);
 
-    let cancelled = false;
-    void (async () => {
+    // Split to the server's cap. Taking only the first batch used to leave
+    // every row past the 50th as a monogram for good, since those symbols
+    // never changed the key again to trigger a second request.
+    const batches: string[][] = [];
+    for (let i = 0; i < unseen.length; i += BATCH_LIMIT) {
+      batches.push(unseen.slice(i, i + BATCH_LIMIT));
+    }
+
+    // No cancellation on cleanup: the cleanup runs on every page change, and
+    // dropping an in-flight answer would leave those symbols marked requested
+    // but never resolved — monograms for good when the user paged back.
+    for (const pending of batches) void (async () => {
       try {
         const { logos } = await fetchLogos(pending).unwrap();
-        if (cancelled) return;
         setResolved((current) => {
           const next = new Map(current);
           for (const symbol of pending) next.set(symbol, logos[symbol] ?? null);
@@ -59,7 +68,6 @@ export function useIssuerLogos(symbols: string[]): Map<string, string | null> {
       } catch {
         // A failed lookup leaves these symbols marked as requested, so the
         // table settles on monograms instead of retrying on every scroll.
-        if (cancelled) return;
         setResolved((current) => {
           const next = new Map(current);
           for (const symbol of pending) if (!next.has(symbol)) next.set(symbol, null);
@@ -67,10 +75,6 @@ export function useIssuerLogos(symbols: string[]): Map<string, string | null> {
         });
       }
     })();
-
-    return () => {
-      cancelled = true;
-    };
     // `symbols` is intentionally read through the joined key; see above.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, fetchLogos]);

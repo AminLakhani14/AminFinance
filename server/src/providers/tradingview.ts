@@ -393,8 +393,16 @@ const PROFILE_COLUMNS = [
   'earnings_per_share_basic_ttm',
   'dividends_yield_current',
   'dps_common_stock_prim_issue_fy',
+  'industry',
+  'beta_1_year',
+  'price_52_week_high',
+  'price_52_week_low',
+  'logoid',
 ] as const;
 const profileCol = reader(PROFILE_COLUMNS);
+
+/** TradingView's own issuer marks, keyed by the scanner's `logoid`. */
+const LOGO_BASE = 'https://s3-symbol-logo.tradingview.com';
 
 /** The issuer facts a trade plan weighs. Every field may be missing. */
 export interface IssuerProfile {
@@ -407,6 +415,11 @@ export interface IssuerProfile {
   dividendYield: number | null;
   /** Dividends per share declared for the last fiscal year. */
   fiscalYearDividend: number | null;
+  industry?: string | null;
+  beta?: number | null;
+  weekHigh52?: number | null;
+  weekLow52?: number | null;
+  logoUrl?: string | null;
 }
 
 /**
@@ -428,6 +441,7 @@ export async function getProfiles(symbols: string[]): Promise<Record<string, Iss
   const out: Record<string, IssuerProfile> = {};
   for (const row of rows) {
     const fy = num(profileCol(row, 'dps_common_stock_prim_issue_fy'));
+    const logoid = str(profileCol(row, 'logoid'));
     out[tickerOf(row)] = {
       name: str(profileCol(row, 'description')),
       sector: str(profileCol(row, 'sector')),
@@ -436,9 +450,41 @@ export async function getProfiles(symbols: string[]): Promise<Record<string, Iss
       epsTtm: num(profileCol(row, 'earnings_per_share_basic_ttm')),
       dividendYield: num(profileCol(row, 'dividends_yield_current')),
       fiscalYearDividend: fy !== null && fy > 0 ? fy : null,
+      industry: str(profileCol(row, 'industry')),
+      beta: num(profileCol(row, 'beta_1_year')),
+      weekHigh52: num(profileCol(row, 'price_52_week_high')),
+      weekLow52: num(profileCol(row, 'price_52_week_low')),
+      logoUrl: logoid ? `${LOGO_BASE}/${encodeURIComponent(logoid)}.svg` : null,
     };
   }
   return out;
+}
+
+/**
+ * One issuer's profile, coalesced with any others asked for in the same few
+ * milliseconds. The logos route asks for every visible row at once, one
+ * symbol per lookup; without this each would cost its own scan.
+ *
+ * Resolves to null when the scanner does not know the symbol. A failed scan
+ * rejects, so the caller can fall back rather than cache an empty answer.
+ */
+let profileBatch: { symbols: Set<string>; result: Promise<Record<string, IssuerProfile>> } | null = null;
+
+export async function getProfile(symbol: string): Promise<IssuerProfile | null> {
+  const wanted = symbol.trim().toUpperCase();
+  if (!profileBatch) {
+    const symbols = new Set<string>();
+    const result = new Promise<Record<string, IssuerProfile>>((resolve, reject) => {
+      setTimeout(() => {
+        profileBatch = null;
+        getProfiles([...symbols]).then(resolve, reject);
+      }, DIVIDEND_BATCH_MS);
+    });
+    profileBatch = { symbols, result };
+  }
+  profileBatch.symbols.add(wanted);
+  const profiles = await profileBatch.result;
+  return profiles[wanted] ?? null;
 }
 
 // ---------------------------------------------------------------------------

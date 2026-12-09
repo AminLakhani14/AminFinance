@@ -170,6 +170,12 @@ export interface HoldingWithFlags extends Holding {
    * showing `marketValue - 0` would report a fabricated 100% gain.
    */
   costBasisKnown: boolean;
+  /**
+   * Whether the server returned a quote for this symbol. When false,
+   * `currentPrice` is only the average-cost stand-in, so P/L reads 0 because
+   * nothing is known yet, not because the position is flat.
+   */
+  priced: boolean;
 }
 
 /**
@@ -224,6 +230,7 @@ export function buildHoldings(
         openLots: position.openLots,
         hasUnknownCost: position.hasUnknownCost,
         costBasisKnown,
+        priced: quote !== undefined,
       } satisfies HoldingWithFlags;
     });
 

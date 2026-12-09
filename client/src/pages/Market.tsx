@@ -6,16 +6,18 @@
  * as browsing one. That is the only reason this screen is practical; quoting
  * them individually would be ~500 requests.
  *
- * Rows are capped for rendering rather than paginated. A screener's job is to
- * let you sort and search your way to the handful you care about, and 500 live
- * DOM rows cost more than they inform — the count line always says how many
- * matched, so the cap is never silent.
+ * Rows are paged — 10 at a time unless the user picks more. A screener's job is to let you sort and search
+ * your way to the handful you care about, and 500 live DOM rows cost more than
+ * they inform. Paging also keeps the per-row work — logo lookups, live ticks —
+ * scoped to what is actually on screen.
  */
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Search,
   ArrowUpDown,
+  ChevronLeft,
+  ChevronRight,
   TrendingUp,
   TrendingDown,
   Star,
@@ -52,24 +54,36 @@ const TABS: Array<{ key: ViewKey; label: string }> = [
 type SortKey = 'symbol' | 'price' | 'changePercent' | 'volume';
 
 /**
- * Which classes the Holdings tab is narrowed to.
+ * Which classes the Holdings or Favorites tab is narrowed to.
  *
- * Its own state rather than a fifth value on `ViewKey`: the class filter is a
- * property *of* the holdings view, and folding it into the tab key would mean
- * leaving and re-entering the tab to change it — losing the sort and search
- * each time.
+ * Its own state rather than more values on `ViewKey`: the class filter is a
+ * property *of* the holdings/favorites view, and folding it into the tab key
+ * would mean leaving and re-entering the tab to change it — losing the sort
+ * and search each time.
  */
-type HoldingClass = AssetClass | 'all';
+type ClassFilter = AssetClass | 'all';
 
-const HOLDING_TABS: Array<{ key: HoldingClass; label: string }> = [
+const CLASS_TABS: Array<{ key: ClassFilter; label: string }> = [
   { key: 'all', label: 'All' },
   { key: 'stock', label: 'PSX' },
   { key: 'crypto', label: 'Crypto' },
-  { key: 'commodity', label: 'Commodity' },
+  { key: 'commodity', label: 'Metals' },
 ];
 
-/** Rendered at once. Beyond this, search or sort rather than scroll. */
-const ROW_CAP = 150;
+/** Rows-per-page choices; the first is the default. */
+const PAGE_SIZES = [10, 20, 50, 100] as const;
+const PAGE_SIZE_KEY = 'market.pageSize';
+
+/** The saved rows-per-page, if it is still one of the offered choices. */
+function readPageSize(): number {
+  try {
+    const saved = Number(localStorage.getItem(PAGE_SIZE_KEY));
+    if ((PAGE_SIZES as readonly number[]).includes(saved)) return saved;
+  } catch {
+    // Storage blocked (private mode, some WebViews) — fall back to the default.
+  }
+  return PAGE_SIZES[0];
+}
 
 /**
  * Live subscriptions opened from this page.
@@ -86,7 +100,21 @@ export function Market() {
   const [descending, setDescending] = useState(true);
   const { holdings, convert, displayCurrency } = usePortfolio();
   const { favorites, toggleFavorite } = useFavorites();
-  const [holdingClass, setHoldingClass] = useState<HoldingClass>('all');
+  const [holdingClass, setHoldingClass] = useState<ClassFilter>('all');
+  const [favoriteClass, setFavoriteClass] = useState<ClassFilter>('all');
+  const [page, setPage] = useState(0);
+  const [pageSize, setPageSize] = useState(readPageSize);
+
+  function changePageSize(size: number) {
+    // Keep the first row on screen in view rather than jumping to page 1.
+    setPage((p) => Math.floor((p * pageSize) / size));
+    setPageSize(size);
+    try {
+      localStorage.setItem(PAGE_SIZE_KEY, String(size));
+    } catch {
+      // Not persisted; the choice still holds for this visit.
+    }
+  }
   // Favorites lead the tab strip, but landing on an empty list says nothing.
   // They come from localStorage synchronously, so the opening tab can be
   // decided on the first render; holdings arrive async and cannot be.
@@ -124,6 +152,20 @@ export function Market() {
     [holdings],
   );
 
+  // Every saved instrument, before the class filter — the sub-strip counts
+  // come from this so a class with nothing saved reads as empty.
+  const favoriteRows = useMemo(
+    (): MarketRow[] =>
+      tab === 'favorites'
+        ? [
+            ...(stockQuery.data?.rows ?? []),
+            ...(cryptoQuery.data?.rows ?? []),
+            ...(metalQuery.data?.rows ?? []),
+          ].filter((row) => favorites.has(favoriteKey(row)))
+        : [],
+    [tab, favorites, stockQuery.data, cryptoQuery.data, metalQuery.data],
+  );
+
   const rows = useMemo((): MarketRow[] => {
     if (tab === 'holdings') {
       return holdings
@@ -139,23 +181,12 @@ export function Market() {
         }));
     }
     if (tab === 'favorites') {
-      return [
-        ...(stockQuery.data?.rows ?? []),
-        ...(cryptoQuery.data?.rows ?? []),
-        ...(metalQuery.data?.rows ?? []),
-      ].filter((row) => favorites.has(favoriteKey(row)));
+      return favoriteClass === 'all'
+        ? favoriteRows
+        : favoriteRows.filter((row) => row.assetClass === favoriteClass);
     }
     return activeQuery.data?.rows ?? [];
-  }, [
-    tab,
-    holdings,
-    holdingClass,
-    favorites,
-    activeQuery.data,
-    stockQuery.data,
-    cryptoQuery.data,
-    metalQuery.data,
-  ]);
+  }, [tab, holdings, holdingClass, favoriteRows, favoriteClass, activeQuery.data]);
 
   const isFetching =
     tab === 'favorites'
@@ -191,7 +222,16 @@ export function Market() {
     return descending ? sorted.reverse() : sorted;
   }, [rows, query, sort, descending]);
 
-  const visible = filtered.slice(0, ROW_CAP);
+  // Clamped rather than reset in an effect: a narrowed search or a live
+  // refresh can shrink the list under the current page, and the last page that
+  // still exists is a better landing than an empty table.
+  const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize));
+  const currentPage = Math.min(page, pageCount - 1);
+  const pageStart = currentPage * pageSize;
+  const visible = useMemo(
+    () => filtered.slice(pageStart, pageStart + pageSize),
+    [filtered, pageStart, pageSize],
+  );
 
   // Only crypto streams; PSX has no public streaming endpoint.
   const streamed = useMemo(
@@ -213,6 +253,7 @@ export function Market() {
   const logos = useIssuerLogos(logoSymbols);
 
   function toggleSort(key: SortKey) {
+    setPage(0);
     if (key === sort) {
       setDescending((d) => !d);
     } else {
@@ -240,12 +281,16 @@ export function Market() {
               ? `${filtered.length} of ${holdings.length} open positions${
                   holdingClass === 'all'
                     ? ''
-                    : ` · ${HOLDING_TABS.find((t) => t.key === holdingClass)?.label}`
+                    : ` · ${CLASS_TABS.find((t) => t.key === holdingClass)?.label}`
                 }`
               : tab === 'favorites'
                 ? isFetching
                   ? 'Loading your saved instruments…'
-                  : `${filtered.length} saved instrument${filtered.length === 1 ? '' : 's'}`
+                  : `${filtered.length} saved instrument${filtered.length === 1 ? '' : 's'}${
+                      favoriteClass === 'all'
+                        ? ''
+                        : ` · ${CLASS_TABS.find((t) => t.key === favoriteClass)?.label}`
+                    }`
                 : activeQuery.data
                   ? `${filtered.length} of ${activeQuery.data.rows.length} instruments · as of ${formatDate(activeQuery.data.asOf)}`
                   : 'Loading…'
@@ -257,7 +302,10 @@ export function Market() {
               {TABS.map((t) => (
                 <button
                   key={t.key}
-                  onClick={() => setTab(t.key)}
+                  onClick={() => {
+                    setTab(t.key);
+                    setPage(0);
+                  }}
                   className={cn(
                     'inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-all',
                     t.key === 'stock' && 'ml-1 border-l border-border pl-3.5',
@@ -294,8 +342,13 @@ export function Market() {
               <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-text-subtle" />
               <input
                 value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder="Filter by symbol or name…"
+                onChange={(e) => {
+                  setQuery(e.target.value);
+                  setPage(0);
+                }}
+                type="search"
+                aria-label="Search instruments"
+                placeholder="Search stocks, coins or metals by symbol or name…"
                 className={cn(
                   'h-9 w-full rounded-lg border border-border bg-surface-sunken pl-9 pr-3',
                   'text-sm text-text placeholder:text-text-subtle',
@@ -312,33 +365,24 @@ export function Market() {
               with "every listed stock". Counts come from the unfiltered book,
               so a class with nothing in it reads as empty instead of missing. */}
           {tab === 'holdings' && holdings.length > 0 ? (
-            <div className="flex flex-wrap items-center gap-1.5">
-              {HOLDING_TABS.map((t) => {
-                const count =
-                  t.key === 'all'
-                    ? holdings.length
-                    : holdings.filter((h) => h.assetClass === t.key).length;
-                return (
-                  <button
-                    key={t.key}
-                    onClick={() => setHoldingClass(t.key)}
-                    aria-pressed={holdingClass === t.key}
-                    disabled={count === 0}
-                    className={cn(
-                      'inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition-all',
-                      holdingClass === t.key
-                        ? 'border-accent/30 bg-accent/10 text-accent'
-                        : count === 0
-                          ? 'cursor-not-allowed border-border/50 text-text-subtle opacity-50'
-                          : 'border-border/70 text-text-muted hover:border-border-strong hover:text-text',
-                    )}
-                  >
-                    {t.label}
-                    <span className="nums text-[10px] opacity-70">{count}</span>
-                  </button>
-                );
-              })}
-            </div>
+            <ClassStrip
+              items={holdings}
+              value={holdingClass}
+              onChange={(next) => {
+                setHoldingClass(next);
+                setPage(0);
+              }}
+            />
+          ) : null}
+          {tab === 'favorites' && favoriteRows.length > 0 ? (
+            <ClassStrip
+              items={favoriteRows}
+              value={favoriteClass}
+              onChange={(next) => {
+                setFavoriteClass(next);
+                setPage(0);
+              }}
+            />
           ) : null}
 
           {isEconomy ? (
@@ -356,7 +400,9 @@ export function Market() {
               {query
                 ? `Nothing matches “${query}”.`
                 : tab === 'favorites'
-                  ? 'No favorites yet. Select the star beside any instrument to save it here.'
+                  ? favoriteRows.length > 0
+                    ? 'No favorites in this class. Choose another above.'
+                    : 'No favorites yet. Select the star beside any instrument to save it here.'
                   : tab === 'holdings'
                     ? holdings.length > 0
                       ? 'Nothing open in this class. Choose another above.'
@@ -435,15 +481,168 @@ export function Market() {
                 </table>
               </div>
 
-              {filtered.length > ROW_CAP ? (
-                <p className="text-xs text-text-subtle">
-                  Showing the first {ROW_CAP} of {filtered.length}. Search or re-sort to narrow.
-                </p>
-              ) : null}
+              <Pager
+                page={currentPage}
+                pageCount={pageCount}
+                start={pageStart}
+                shown={visible.length}
+                total={filtered.length}
+                onPage={setPage}
+                pageSize={pageSize}
+                onPageSize={changePageSize}
+              />
             </>
           )}
         </CardBody>
       </Card>
+    </div>
+  );
+}
+
+function Pager({
+  page,
+  pageCount,
+  start,
+  shown,
+  total,
+  onPage,
+  pageSize,
+  onPageSize,
+}: {
+  page: number;
+  pageCount: number;
+  start: number;
+  shown: number;
+  total: number;
+  onPage: (page: number) => void;
+  pageSize: number;
+  onPageSize: (size: number) => void;
+}) {
+  // First, last, and a window around the current page; gaps become an ellipsis.
+  const pages: Array<number | 'gap'> = [];
+  for (let i = 0; i < pageCount; i += 1) {
+    if (i === 0 || i === pageCount - 1 || Math.abs(i - page) <= 1) {
+      pages.push(i);
+    } else if (pages[pages.length - 1] !== 'gap') {
+      pages.push('gap');
+    }
+  }
+
+  const button =
+    'inline-flex h-8 min-w-8 items-center justify-center rounded-lg border px-2 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40';
+
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/50 pt-3">
+      <div className="flex flex-wrap items-center gap-3">
+        <label className="flex items-center gap-2 text-xs text-text-subtle">
+          Rows per page
+          <select
+            value={pageSize}
+            onChange={(e) => onPageSize(Number(e.target.value))}
+            className={cn(
+              'nums h-8 rounded-lg border border-border/70 bg-surface-sunken px-2 text-xs text-text',
+              'focus:border-border-strong focus:outline-none',
+            )}
+          >
+            {PAGE_SIZES.map((size) => (
+              <option key={size} value={size}>
+                {size}
+              </option>
+            ))}
+          </select>
+        </label>
+        <p className="nums text-xs text-text-subtle">
+          Showing {start + 1}–{start + shown} of {total}
+        </p>
+      </div>
+      {pageCount > 1 ? (
+        <nav className="flex items-center gap-1" aria-label="Pagination">
+          <button
+            type="button"
+            onClick={() => onPage(page - 1)}
+            disabled={page === 0}
+            aria-label="Previous page"
+            className={cn(button, 'border-border/70 text-text-muted hover:text-text')}
+          >
+            <ChevronLeft className="size-4" />
+          </button>
+          {pages.map((p, i) =>
+            p === 'gap' ? (
+              <span key={`gap-${i}`} className="px-1 text-xs text-text-subtle">
+                …
+              </span>
+            ) : (
+              <button
+                key={p}
+                type="button"
+                onClick={() => onPage(p)}
+                aria-current={p === page ? 'page' : undefined}
+                className={cn(
+                  button,
+                  'nums',
+                  p === page
+                    ? 'border-accent/30 bg-accent/10 text-accent'
+                    : 'border-border/70 text-text-muted hover:text-text',
+                )}
+              >
+                {p + 1}
+              </button>
+            ),
+          )}
+          <button
+            type="button"
+            onClick={() => onPage(page + 1)}
+            disabled={page >= pageCount - 1}
+            aria-label="Next page"
+            className={cn(button, 'border-border/70 text-text-muted hover:text-text')}
+          >
+            <ChevronRight className="size-4" />
+          </button>
+        </nav>
+      ) : null}
+    </div>
+  );
+}
+
+/**
+ * All / PSX / Crypto / Metals filter under the Holdings and Favorites tabs.
+ * Counts come from the unfiltered list, so an empty class is shown disabled
+ * rather than missing.
+ */
+function ClassStrip({
+  items,
+  value,
+  onChange,
+}: {
+  items: ReadonlyArray<{ assetClass: AssetClass }>;
+  value: ClassFilter;
+  onChange: (next: ClassFilter) => void;
+}) {
+  return (
+    <div className="flex flex-wrap items-center gap-1.5">
+      {CLASS_TABS.map((t) => {
+        const count =
+          t.key === 'all' ? items.length : items.filter((i) => i.assetClass === t.key).length;
+        return (
+          <button
+            key={t.key}
+            onClick={() => onChange(t.key)}
+            aria-pressed={value === t.key}
+            disabled={count === 0}
+            className={cn(
+              'inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition-all',
+              value === t.key
+                ? 'border-accent/30 bg-accent/10 text-accent'
+                : count === 0
+                  ? 'cursor-not-allowed border-border/50 text-text-subtle opacity-50'
+                  : 'border-border/70 text-text-muted hover:border-border-strong hover:text-text',
+            )}
+          >
+            {t.label}
+            <span className="nums text-[10px] opacity-70">{count}</span>
+          </button>
+        );
+      })}
     </div>
   );
 }

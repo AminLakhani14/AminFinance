@@ -19,7 +19,11 @@
  * The merge is last-write-wins by row id, the right rule for one person on
  * several devices. Rows still waiting in this device's outbox are this
  * device's newest edits, so they are pushed first and never overwritten by
- * the pull.
+ * the pull. Everything else follows the cloud: a local row the cloud lacks
+ * and the outbox does not hold was deleted elsewhere, and is dropped here.
+ *
+ * Tabs of the same app share one database, so only one of them syncs at a
+ * time (see `withSyncLock`).
  */
 import { useSyncExternalStore } from 'react';
 import type { BudgetChange, BudgetLog, CashAccount, Goal, Liability } from '@aminfinance/shared';
@@ -27,13 +31,10 @@ import { db, syncLinkedDebts } from '@/lib/db';
 import {
   dirtyEntries,
   dirtyIds,
-  knownInCloud,
   markDirty,
   pendingCount,
-  setKnownInCloud,
   settle,
   subscribeOutbox,
-  updateKnownInCloud,
   type SyncedTable,
 } from '@/lib/db/outbox';
 import { store } from '@/app/store';
@@ -119,8 +120,8 @@ function isOwnEcho(cloudTable: string, key: string): boolean {
 // ------------------------------------------------------- id-keyed tables
 //
 // Budget detail rows, cash accounts, debts and goals all follow the same
-// rules — outbox first, last-write-wins by id, "known in cloud" to tell a
-// remote delete from a local add — through one shared path, because they
+// rules — outbox first, last-write-wins by id, a local row the cloud lacks
+// kept only while the outbox holds it — through one shared path, because they
 // differ only in their row type.
 
 interface RowTable<T extends { id: string }> {
@@ -217,7 +218,7 @@ async function ifTableExists<R>(step: () => Promise<R>): Promise<R | null> {
   }
 }
 
-async function flushRows<T extends { id: string }>(userId: string, table: RowTable<T>): Promise<void> {
+async function flushRows<T extends { id: string }>(table: RowTable<T>): Promise<void> {
   const pending = dirtyEntries(table.name);
   if (pending.length === 0) return;
 
@@ -233,39 +234,28 @@ async function flushRows<T extends { id: string }>(userId: string, table: RowTab
   });
   if (!done) return;
 
-  updateKnownInCloud(userId, table.name, present.map((r) => r.id), gone);
   settle(table.name, pending);
 }
 
 /** Pull, merge and backfill one id-keyed table. Returns [pulled, pushed]. */
-async function reconcileRows<T extends { id: string }>(
-  userId: string,
-  table: RowTable<T>,
-): Promise<[number, number]> {
+async function reconcileRows<T extends { id: string }>(table: RowTable<T>): Promise<[number, number]> {
   const cloud = await ifTableExists(table.pull);
   if (cloud === null) return [0, 0];
 
   const local = await table.all();
-  const dirty = dirtyIds(table.name);
   const cloudIds = new Set(cloud.map((r) => r.id));
-
-  // First run after the migration: nothing is "known in cloud" yet, so every
-  // local row counts as new here and is uploaded. That backfill is what
-  // recovers rows that so far lived only on the device they were typed on —
-  // the bank balance entered on the web reaches the phone this way.
-  const { deletedElsewhere, toPush } = partitionLocalOnly(
-    local,
-    cloudIds,
-    knownInCloud(userId, table.name),
-    dirty,
-  );
+  const { deletedElsewhere, toPush } = partitionLocalOnly(local, cloudIds, dirtyIds(table.name));
 
   noteWrites(table.cloud, toPush.map((r) => r.id));
   await table.push(toPush);
-  if (deletedElsewhere.length > 0) await table.bulkDelete(deletedElsewhere);
+
+  // Re-read the outbox: an edit made while the pull was in flight, in this
+  // tab or another, must neither be deleted nor overwritten by the cloud copy.
+  const dirty = dirtyIds(table.name);
+  const toDelete = deletedElsewhere.filter((id) => !dirty.has(id));
+  if (toDelete.length > 0) await table.bulkDelete(toDelete);
   await table.bulkPut(cloud.filter((r) => !dirty.has(r.id)));
 
-  setKnownInCloud(userId, table.name, [...cloudIds, ...toPush.map((r) => r.id)]);
   return [cloud.length, toPush.length];
 }
 
@@ -424,7 +414,7 @@ async function runAll(steps: Array<() => Promise<unknown>>): Promise<void> {
  * Reads each row as it is *now*: a row edited three times is pushed once, and
  * a row that no longer exists locally is deleted from the cloud.
  */
-async function flushOutbox(userId: string): Promise<void> {
+async function flushOutbox(): Promise<void> {
   await runAll([
     async () => {
       const tx = dirtyEntries('transactions');
@@ -435,7 +425,6 @@ async function flushOutbox(userId: string): Promise<void> {
       noteWrites('transactions', tx.map(([id]) => id));
       await pushTransactions(present);
       await deleteTransactionsRemote(gone);
-      updateKnownInCloud(userId, 'transactions', present.map((t) => t.id), gone);
       settle('transactions', tx);
     },
     async () => {
@@ -447,7 +436,6 @@ async function flushOutbox(userId: string): Promise<void> {
       noteWrites('budget', budget.map(([id]) => id));
       await pushBudgetEntries(present);
       await deleteBudgetEntriesRemote(gone);
-      updateKnownInCloud(userId, 'budget', present.map((e) => e.id), gone);
       settle('budget', budget);
     },
     async () => {
@@ -458,11 +446,11 @@ async function flushOutbox(userId: string): Promise<void> {
       await pushSnapshots(rows.filter((row) => row !== undefined));
       settle('snapshots', snaps);
     },
-    () => flushRows(userId, BUDGET_LOGS),
-    () => flushRows(userId, BUDGET_CHANGES),
-    () => flushRows(userId, CASH),
-    () => flushRows(userId, LIABILITIES),
-    () => flushRows(userId, GOALS),
+    () => flushRows(BUDGET_LOGS),
+    () => flushRows(BUDGET_CHANGES),
+    () => flushRows(CASH),
+    () => flushRows(LIABILITIES),
+    () => flushRows(GOALS),
     flushSettings,
   ]);
 }
@@ -472,21 +460,27 @@ async function flushOutbox(userId: string): Promise<void> {
 /**
  * Split local rows the cloud lacks into "deleted elsewhere" and "new here".
  *
- * A row the cloud once held and no longer does was deleted on another
- * device. A row it never held is this device's to upload.
+ * Every local write marks its row in the outbox before it can reach the
+ * cloud, so a local-only row the outbox does not hold is not a pending edit:
+ * it was deleted on another device or in another tab, and is dropped. Only
+ * an outbox row is this device's to upload.
+ *
+ * This used to upload any local-only row the device did not remember the
+ * cloud holding. A device with a stale or empty memory — a second tab, a
+ * phone opened after weeks — then pushed back cash accounts and trades that
+ * had been deleted or replaced, and the totals were counted twice.
  */
 function partitionLocalOnly<T extends { id: string }>(
   local: T[],
   cloudIds: Set<string>,
-  known: Set<string>,
   dirty: Set<string>,
 ) {
   const deletedElsewhere: string[] = [];
   const toPush: T[] = [];
   for (const row of local) {
     if (cloudIds.has(row.id)) continue;
-    if (known.has(row.id) && !dirty.has(row.id)) deletedElsewhere.push(row.id);
-    else toPush.push(row);
+    if (dirty.has(row.id)) toPush.push(row);
+    else deletedElsewhere.push(row.id);
   }
   return { deletedElsewhere, toPush };
 }
@@ -497,7 +491,7 @@ async function reconcile(userId: string): Promise<SyncResult> {
   // protected from being overwritten, and the error is reported afterwards
   // so the runner retries the upload.
   let flushError: unknown = null;
-  await flushOutbox(userId).catch((error: unknown) => {
+  await flushOutbox().catch((error: unknown) => {
     flushError = error;
   });
 
@@ -521,18 +515,8 @@ async function reconcile(userId: string): Promise<SyncResult> {
   const cloudBudgetIds = new Set(cloudBudget.map((e) => e.id));
   const cloudSnapTimes = new Set(cloudSnaps.map((s) => s.timestamp));
 
-  const txs = partitionLocalOnly(
-    localTxs,
-    cloudTxIds,
-    knownInCloud(userId, 'transactions'),
-    dirtyTx,
-  );
-  const budget = partitionLocalOnly(
-    localBudget,
-    cloudBudgetIds,
-    knownInCloud(userId, 'budget'),
-    dirtyBudget,
-  );
+  const txs = partitionLocalOnly(localTxs, cloudTxIds, dirtyTx);
+  const budget = partitionLocalOnly(localBudget, cloudBudgetIds, dirtyBudget);
   const snapsToPush = localSnaps.filter((s) => !cloudSnapTimes.has(s.timestamp));
 
   noteWrites('transactions', txs.toPush.map((t) => t.id));
@@ -547,23 +531,23 @@ async function reconcile(userId: string): Promise<SyncResult> {
   // `bulkPut`, not `bulkAdd`: a row present in both stores is overwritten by
   // the cloud copy, unless this device has a newer edit still in its outbox.
   await db.transaction('rw', db.transactions, db.snapshots, db.budget, async () => {
-    if (txs.deletedElsewhere.length > 0) await db.transactions.bulkDelete(txs.deletedElsewhere);
-    if (budget.deletedElsewhere.length > 0) await db.budget.bulkDelete(budget.deletedElsewhere);
-    await db.transactions.bulkPut(cloudTxs.filter((t) => !dirtyTx.has(t.id)));
-    await db.budget.bulkPut(cloudBudget.filter((e) => !dirtyBudget.has(e.id)));
-    await db.snapshots.bulkPut(cloudSnaps.filter((s) => !dirtySnaps.has(String(s.timestamp))));
+    // Re-read the outbox: an edit made in any tab while the pull was in
+    // flight must neither be deleted nor overwritten by the cloud copy.
+    const nowDirtyTx = dirtyIds('transactions');
+    const nowDirtyBudget = dirtyIds('budget');
+    const nowDirtySnaps = dirtyIds('snapshots');
+    const txGone = txs.deletedElsewhere.filter((id) => !nowDirtyTx.has(id));
+    const budgetGone = budget.deletedElsewhere.filter((id) => !nowDirtyBudget.has(id));
+    if (txGone.length > 0) await db.transactions.bulkDelete(txGone);
+    if (budgetGone.length > 0) await db.budget.bulkDelete(budgetGone);
+    await db.transactions.bulkPut(cloudTxs.filter((t) => !nowDirtyTx.has(t.id)));
+    await db.budget.bulkPut(cloudBudget.filter((e) => !nowDirtyBudget.has(e.id)));
+    await db.snapshots.bulkPut(cloudSnaps.filter((s) => !nowDirtySnaps.has(String(s.timestamp))));
   });
 
-  setKnownInCloud(userId, 'transactions', [...cloudTxIds, ...txs.toPush.map((t) => t.id)]);
-  setKnownInCloud(userId, 'budget', [...cloudBudgetIds, ...budget.toPush.map((e) => e.id)]);
-
   const [details, planning] = await Promise.all([
-    Promise.all([reconcileRows(userId, BUDGET_LOGS), reconcileRows(userId, BUDGET_CHANGES)]),
-    Promise.all([
-      reconcileRows(userId, CASH),
-      reconcileRows(userId, LIABILITIES),
-      reconcileRows(userId, GOALS),
-    ]),
+    Promise.all([reconcileRows(BUDGET_LOGS), reconcileRows(BUDGET_CHANGES)]),
+    Promise.all([reconcileRows(CASH), reconcileRows(LIABILITIES), reconcileRows(GOALS)]),
     reconcileSettings(userId),
   ]);
 
@@ -649,13 +633,29 @@ function describe(error: unknown) {
   return error instanceof Error ? error.message : String(error);
 }
 
+/**
+ * Run sync work while holding a lock every tab of the app respects.
+ *
+ * Tabs share one IndexedDB. Two of them reconciling at once interleave their
+ * reads and writes the way two jobs in one tab never do: one tab pulls,
+ * another deletes and pushes, and the first then writes its stale cloud copy
+ * back over the delete. Browsers without the Web Locks API just run the work.
+ */
+function withSyncLock<T>(work: () => Promise<T>): Promise<T> {
+  const locks = typeof navigator !== 'undefined' ? navigator.locks : undefined;
+  if (!locks) return work();
+  return locks.request('aminfinance:sync', work) as Promise<T>;
+}
+
 async function runJob(job: Job): Promise<SyncResult | null> {
   const userId = await signedInUserId();
   if (!userId) return null;
 
   setStatus({ syncing: true });
   try {
-    const result = job === 'full' ? await reconcile(userId) : (await flushOutbox(userId), null);
+    const result = await withSyncLock(async () =>
+      job === 'full' ? await reconcile(userId) : (await flushOutbox(), null),
+    );
     setStatus(job === 'full' ? { lastSyncedAt: Date.now(), lastError: null } : { lastError: null });
     return result;
   } catch (error) {

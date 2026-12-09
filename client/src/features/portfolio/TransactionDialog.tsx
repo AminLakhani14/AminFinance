@@ -16,6 +16,7 @@ import { Button } from "@/components/ui/Button";
 import { ModalPortal } from "@/components/ui/ModalPortal";
 import { addTransaction, updateTransaction } from "@/lib/db";
 import { formatTola } from "@/lib/units";
+import { SymbolPicker } from "@/features/portfolio/SymbolPicker";
 import { cn } from "@/lib/utils";
 
 interface TransactionDialogProps {
@@ -97,9 +98,13 @@ export function TransactionDialog({
       // Crypto is quoted in USDT, spot metals in USD, stocks on PSX in PKR.
       // Keep the currency honest as the class changes so the maths downstream
       // is right.
-      if (key === "assetClass") {
+      if (key === "assetClass" && value !== f.assetClass) {
         next.currency =
           value === "crypto" ? "USDT" : value === "commodity" ? "USD" : "PKR";
+        // A PSX ticker is meaningless as a crypto pair (and its price is in
+        // the wrong currency), so start the symbol over for the new class.
+        next.symbol = "";
+        next.price = "";
       }
       return next;
     });
@@ -205,22 +210,35 @@ export function TransactionDialog({
             {/* Fields scroll; the actions below stay pinned so they are always
               reachable, however short the screen. */}
             <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain px-5 pb-4">
-              <div className="grid grid-cols-2 gap-3">
-                <Field label="Symbol">
-                  <input
-                    value={form.symbol}
-                    onChange={(e) => update("symbol", e.target.value)}
-                    placeholder={
-                      form.assetClass === "crypto"
-                        ? "BTCUSDT"
-                        : form.assetClass === "commodity"
-                          ? "XAGUSD"
-                          : "FFC"
-                    }
-                    className={inputClass}
-                    autoFocus
-                  />
-                </Field>
+              {/* `relative` anchors the symbol dropdown so it spans both columns. */}
+              <div className="relative grid grid-cols-2 gap-3">
+                <SymbolPicker
+                  label="Symbol"
+                  assetClass={form.assetClass}
+                  value={form.symbol}
+                  onChange={(symbol) => update("symbol", symbol)}
+                  onSelect={(option) =>
+                    setForm((f) => ({
+                      ...f,
+                      symbol: option.symbol,
+                      // Offer today's price as a starting point, but never
+                      // overwrite one the user already typed.
+                      price:
+                        f.price.trim() === "" && option.price != null
+                          ? String(option.price)
+                          : f.price,
+                    }))
+                  }
+                  placeholder={
+                    form.assetClass === "crypto"
+                      ? "Search, e.g. BTCUSDT"
+                      : form.assetClass === "commodity"
+                        ? "Search, e.g. gold"
+                        : "Search, e.g. FFC"
+                  }
+                  inputClassName={inputClass}
+                  autoFocus={!existing}
+                />
                 <Field label="Type">
                   <select
                     value={form.assetClass}

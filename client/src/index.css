@@ -342,6 +342,15 @@
     box-shadow: 0 24px 60px -16px rgb(0 0 0 / 0.7);
   }
 
+  /* Suggestion lists float over form fields, so unlike the frosted surfaces
+     they must be fully opaque or the fields underneath read through. */
+  .popover-solid {
+    background: oklch(0.99 0.008 270);
+  }
+  .dark .popover-solid {
+    background: oklch(0.2 0.05 275);
+  }
+
   .modal-footer {
     display: flex;
     flex-shrink: 0;

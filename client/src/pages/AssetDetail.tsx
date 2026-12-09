@@ -118,7 +118,7 @@ export function AssetDetail() {
             label="52-week range"
             value={
               fundamentals.data?.weekLow52 && fundamentals.data?.weekHigh52
-                ? `${fundamentals.data.weekLow52} – ${fundamentals.data.weekHigh52}`
+                ? `${fundamentals.data.weekLow52.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} – ${fundamentals.data.weekHigh52.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
                 : '—'
             }
           />
